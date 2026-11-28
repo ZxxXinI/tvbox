@@ -324,6 +324,8 @@ class DouyinResolver:
         options = pull_data.get("options") if isinstance(pull_data.get("options"), dict) else {}
         qualities = options.get("qualities") if isinstance(options.get("qualities"), list) else []
         groups: dict[int, tuple[str, list[LiveStreamCandidate]]] = {}
+        # 每档声明的（像素数, 码率）：未登录时“原画”会被降成超清，按实际参数选才拿得到真正最清楚的
+        scores: dict[int, tuple[int, int]] = {}
         stream_data = pull_data.get("stream_data")
         decoded_stream: dict = {}
         if isinstance(stream_data, str) and stream_data.startswith("{"):
@@ -344,15 +346,40 @@ class DouyinResolver:
             candidates = self._url_candidates(urls)
             if candidates:
                 groups[level] = (name, candidates)
+                score = self._declared_score(main.get("sdk_params"))
+                if score:
+                    scores[level] = score
         if not groups:
             groups = self._fallback_quality_groups(room, qualities)
         if not groups:
             groups = self._recursive_quality_groups(stream_url)
         if not groups:
             return [], ""
-        best_level = max(groups)
+        if scores:
+            # 分辨率、码率最高的那档；参数一样（同一路流）时用等级低的名字，标签才不夸大
+            best_level = max(scores, key=lambda level: (scores[level][0], scores[level][1], -level))
+        else:
+            best_level = max(groups)
         name, candidates = groups[best_level]
         return candidates, name
+
+    @staticmethod
+    def _declared_score(sdk_params: object) -> tuple[int, int] | None:
+        """stream_data 里每档的 sdk_params：{"resolution": "1920x1080", "vbitrate": 8000000, ...}。"""
+        if isinstance(sdk_params, str):
+            try:
+                sdk_params = json.loads(sdk_params)
+            except json.JSONDecodeError:
+                return None
+        if not isinstance(sdk_params, dict):
+            return None
+        width, _, height = str(sdk_params.get("resolution") or "").partition("x")
+        pixels = int(width) * int(height) if width.isdigit() and height.isdigit() else 0
+        try:
+            bitrate = int(sdk_params.get("vbitrate") or 0)
+        except (TypeError, ValueError):
+            bitrate = 0
+        return (pixels, bitrate) if pixels or bitrate else None
 
     def _fallback_quality_groups(self, room: dict, qualities: list[object]) -> dict[int, tuple[str, list[LiveStreamCandidate]]]:
         stream_url = room.get("stream_url") if isinstance(room.get("stream_url"), dict) else {}
