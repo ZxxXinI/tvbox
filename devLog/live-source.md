@@ -1,5 +1,16 @@
 ﻿# 直播源切换与 result.txt 解析 - 2026-08-01
 
+## 2026-11-28 21:50 - 添加自定义电视源
+
+- `SettingsScreen.kt` 和 `TvSourceManager.kt` 增加默认电视源开关、订阅地址输入和手机扫码、本地文件选择、分组预览与移除入口。分组初始全选，无分组时显示部分条目名称。
+- `TvSourcePhoneForm.kt` 和 `TvBoxApp.kt` 复用局域网短期扫码会话及二维码弹窗。手机提交地址后由电视验证清单，用户在电视上确认后才保存。
+- `LiveParser.kt` 和 `LiveRepository.kt` 验证 UTF-8 扩展 M3U 内容，允许无后缀订阅地址，并识别单节目 HLS 清单。多个来源的同组同名条目合并，重复播放地址去重。默认源关闭时，跳过全部内置源请求。
+- `AppSettings.kt`、`Models.kt` 和 `AppSettingsRepository.kt` 在设备上保存开关、订阅以及本地来源所选频道。系统文件选择器授予选中文件的读取权限，导入后可移除原存储介质。
+- `TvBoxViewModel.kt` 和 `LiveScreen.kt` 接入预览、保存、重新加载和电视空状态。来源变更后使旧频道列表失效，退出时关闭扫码会话和预览任务。
+- `LiveRepositoryTest.kt` 和 `PhoneConfigServerTest.kt` 加入默认源开关、分组、本地保存与读取、HLS 格式校验及扫码提交回归覆盖。
+- 全量 159 项单元测试及 Debug APK 构建通过。手机扫码、系统文件选择器和遥控器焦点待实机验收。
+- [返回主日志](README.md)
+
 ## 目标
 
 将电视直播默认数据源切换为 `yanghanhanyingshi/iptv` 生成的 `result.txt`，并兼容其分组和线路标记格式。

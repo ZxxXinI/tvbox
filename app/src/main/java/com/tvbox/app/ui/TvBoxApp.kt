@@ -728,7 +728,7 @@ internal fun VideoApiConfigDialog(state: TvBoxUiState, actions: TvBoxViewModel) 
 }
 
 @Composable
-private fun PhoneConfigDialog(
+internal fun PhoneConfigDialog(
     title: String,
     instructions: String,
     url: String?,

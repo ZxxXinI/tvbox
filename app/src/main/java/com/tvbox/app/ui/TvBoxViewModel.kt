@@ -27,6 +27,8 @@ import com.tvbox.app.data.aiConfigServer
 import com.tvbox.app.data.customAiConfigServer
 import com.tvbox.app.data.userAiRequestConfigOrNull
 import com.tvbox.app.data.videoApiConfigServer
+import com.tvbox.app.data.normalizeTvSubscriptionUrl
+import com.tvbox.app.data.tvSourcePhoneForm
 import com.tvbox.app.data.getHomeCategoriesOrNull
 import com.tvbox.app.data.loadAvailableHomeCatalog
 import com.tvbox.app.data.probeHomeSources
@@ -41,6 +43,7 @@ import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.AppUpdate
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.DoubanHotItem
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.Movie
@@ -56,6 +59,7 @@ import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.TvFontScale
+import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.findBestTitleMatchIndex
 import com.tvbox.app.domain.playbackHealthKey
 import com.tvbox.app.domain.resumeEpisodeIndex
@@ -79,6 +83,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 enum class TvScreen {
     Home,
@@ -205,6 +210,7 @@ data class TvBoxUiState(
     val updateExportMessage: String? = null,
     val updateError: String? = null,
     val appSettings: AppSettings = AppSettings(),
+    val tvSourceEditor: TvSourceEditorState? = null,
     val appSettingsLoaded: Boolean = false,
     val playbackHealth: PlaybackHealthSnapshot = PlaybackHealthSnapshot(),
     val aiQuery: String = "",
@@ -283,6 +289,8 @@ class TvBoxViewModel(
     private var historyResumeJob: Job? = null
     private var retryDetailRequest: (() -> Unit)? = null
     private var liveJob: Job? = null
+    private var tvSourcePreviewJob: Job? = null
+    private var activeTvSourceForm: PhoneFormServer? = null
     private var platformLiveJob: Job? = null
     private var platformLiveResolveJob: Job? = null
     private var platformLiveRecoveryCount = 0
@@ -331,6 +339,7 @@ class TvBoxViewModel(
                     playbackHealth = playbackHealth,
                 )
             }
+            if (_state.value.screen == TvScreen.Live) loadLiveChannels()
             loadHistory()
             videoSourceSettingsLoaded = true
             syncVideoSources()
@@ -626,6 +635,215 @@ class TvBoxViewModel(
 
     fun refreshLive() {
         loadLiveChannels()
+    }
+
+    fun openTvSourceManager() {
+        val current = _state.value
+        if (!current.appSettingsLoaded) return
+        if (current.screen == TvScreen.Live) {
+            liveJob?.cancel()
+            openSettings(returnTo = TvScreen.Live)
+        }
+        if (_state.value.screen == TvScreen.Settings) {
+            _state.update { it.copy(tvSourceEditor = TvSourceEditorState()) }
+        }
+    }
+
+    fun setDefaultTvSources(enabled: Boolean) {
+        if (!_state.value.appSettingsLoaded) return
+        updateTvSourceSettings(_state.value.appSettings.tvSources.copy(useDefaultSources = enabled))
+    }
+
+    fun openTvSubscription() {
+        updateTvSourceEditor { it.copy(addressActive = true, error = null) }
+    }
+
+    fun updateTvSubscriptionAddress(address: String) {
+        updateTvSourceEditor { it.copy(address = address.take(2048), error = null) }
+    }
+
+    fun previewTvSubscription() {
+        val editor = _state.value.tvSourceEditor ?: return
+        val url = normalizeTvSubscriptionUrl(editor.address)
+        if (url == null) {
+            reportTvSourceError("请输入有效的 HTTP(S) 订阅地址。")
+            return
+        }
+        loadTvSourcePreview {
+            TvSourceImportPreview(
+                name = java.net.URI(url).host ?: "在线订阅",
+                subscriptionUrl = url,
+                channels = liveRepository.getSubscription(url),
+            )
+        }
+    }
+
+    fun previewLocalTvSource(read: suspend () -> Pair<String, List<LiveChannel>>) {
+        if (_state.value.tvSourceEditor == null) return
+        closeTvSourceQr()
+        updateTvSourceEditor { it.copy(addressActive = false) }
+        loadTvSourcePreview {
+            val (name, channels) = read()
+            TvSourceImportPreview(name, subscriptionUrl = null, channels)
+        }
+    }
+
+    private fun loadTvSourcePreview(read: suspend () -> TvSourceImportPreview) {
+        tvSourcePreviewJob?.cancel()
+        updateTvSourceEditor { it.copy(loading = true, error = null, preview = null) }
+        tvSourcePreviewJob = viewModelScope.launch {
+            try {
+                val preview = read()
+                currentCoroutineContext().ensureActive()
+                updateTvSourceEditor { it.copy(loading = false, preview = preview) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                reportTvSourceError(
+                    if (error is SecurityException) "无法读取文件，请通过系统文件选择器重新选择。"
+                    else error.userMessage(),
+                )
+            }
+        }
+    }
+
+    fun reportTvSourceError(message: String) {
+        updateTvSourceEditor { it.copy(loading = false, error = message) }
+    }
+
+    fun toggleTvSourceGroup(group: String) {
+        updateTvSourceEditor { editor ->
+            val preview = editor.preview ?: return@updateTvSourceEditor editor
+            val selected = preview.selectedGroups
+            val groups = if (group in selected) selected - group else selected + group
+            editor.copy(preview = preview.copy(selectedGroups = groups))
+        }
+    }
+
+    fun saveTvSource() {
+        val preview = _state.value.tvSourceEditor?.preview ?: return
+        val selectedChannels = preview.channels.filter { it.groupName in preview.selectedGroups }
+        if (selectedChannels.isEmpty()) return
+        val current = _state.value.appSettings.tvSources
+        val existing = preview.subscriptionUrl?.let { url -> current.customSources.firstOrNull { it.subscriptionUrl == url } }
+        val source = CustomTvSource(
+            id = existing?.id ?: UUID.randomUUID().toString(),
+            name = existing?.name ?: preview.name,
+            subscriptionUrl = preview.subscriptionUrl,
+            selectedGroups = preview.selectedGroups,
+            channelCount = selectedChannels.size,
+            localChannels = if (preview.subscriptionUrl == null) selectedChannels else emptyList(),
+        )
+        val sources = if (existing == null) current.customSources + source
+        else current.customSources.map { if (it.id == existing.id) source else it }
+        updateTvSourceSettings(current.copy(customSources = sources))
+        updateTvSourceEditor { TvSourceEditorState() }
+    }
+
+    fun removeTvSource(sourceId: String) {
+        val current = _state.value.appSettings.tvSources
+        updateTvSourceSettings(current.copy(customSources = current.customSources.filterNot { it.id == sourceId }))
+    }
+
+    private fun updateTvSourceSettings(sources: TvSourceSettings) {
+        val current = _state.value
+        if (current.appSettings.tvSources == sources) return
+        liveJob?.cancel()
+        val settings = current.appSettings.copy(tvSources = sources)
+        _state.update {
+            it.copy(
+                appSettings = settings,
+                liveChannels = emptyList(),
+                liveChannelIndex = 0,
+                liveLineIndex = 0,
+                liveLoading = false,
+                liveError = null,
+            )
+        }
+        saveSettings(settings)
+        if (_state.value.screen == TvScreen.Live) loadLiveChannels()
+    }
+
+    fun openTvSourceQr() {
+        val current = _state.value
+        if (current.screen != TvScreen.Settings || current.tvSourceEditor?.addressActive != true) return
+        closeTvSourceQr()
+        updateTvSourceEditor { it.copy(qrVisible = true) }
+        lateinit var form: PhoneFormServer
+        form = tvSourcePhoneForm(
+            scope = viewModelScope,
+            onSubmit = { url ->
+                withContext(Dispatchers.Main.immediate) {
+                    if (activeTvSourceForm !== form || !form.isSessionActive || _state.value.screen != TvScreen.Settings) {
+                        PhoneFormSubmission.Inactive("电视已离开扫码页面，请重新扫码。")
+                    } else {
+                        activeTvSourceForm = null
+                        updateTvSourceEditor { it.copy(address = url, qrVisible = false, qrUrl = null, qrError = null) }
+                        previewTvSubscription()
+                        PhoneFormSubmission.Accepted
+                    }
+                }
+            },
+            onExpired = {
+                withContext(Dispatchers.Main.immediate) {
+                    if (activeTvSourceForm === form) {
+                        activeTvSourceForm = null
+                        updateTvSourceEditor { it.copy(qrUrl = null, qrError = "二维码已过期，请重新生成。") }
+                    }
+                }
+            },
+        )
+        activeTvSourceForm = form
+        viewModelScope.launch {
+            try {
+                val url = withContext(Dispatchers.IO) { form.start() }
+                if (activeTvSourceForm === form) updateTvSourceEditor { it.copy(qrUrl = url) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (activeTvSourceForm === form) {
+                    updateTvSourceEditor { it.copy(qrError = "无法生成二维码，请确认设备已连接局域网。") }
+                }
+            }
+        }
+    }
+
+    fun closeTvSourceQr() {
+        activeTvSourceForm?.stop()
+        activeTvSourceForm = null
+        updateTvSourceEditor { it.copy(qrVisible = false, qrUrl = null, qrError = null) }
+    }
+
+    fun backTvSourceEditor() {
+        val current = _state.value
+        val editor = current.tvSourceEditor ?: return
+        if (editor.qrVisible) {
+            closeTvSourceQr()
+            return
+        }
+        tvSourcePreviewJob?.cancel()
+        when {
+            editor.preview != null || editor.loading ->
+                updateTvSourceEditor { it.copy(preview = null, loading = false, error = null) }
+            editor.addressActive -> updateTvSourceEditor { it.copy(addressActive = false, error = null) }
+            else -> {
+                dismissTvSourceEditor()
+                if (current.settingsReturnScreen == TvScreen.Live) {
+                    _state.update { it.copy(settingsReturnScreen = TvScreen.Home) }
+                    openLive()
+                }
+            }
+        }
+    }
+
+    fun dismissTvSourceEditor() {
+        tvSourcePreviewJob?.cancel()
+        closeTvSourceQr()
+        _state.update { it.copy(tvSourceEditor = null) }
+    }
+
+    private fun updateTvSourceEditor(transform: (TvSourceEditorState) -> TvSourceEditorState) {
+        _state.update { state -> state.copy(tvSourceEditor = state.tvSourceEditor?.let(transform)) }
     }
 
     fun refreshPlatformLive() {
@@ -2153,7 +2371,8 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.Settings -> {
-                _state.update { it.copy(screen = current.settingsReturnScreen, settingsReturnScreen = TvScreen.Home) }
+                if (current.tvSourceEditor != null) backTvSourceEditor()
+                else _state.update { it.copy(screen = current.settingsReturnScreen, settingsReturnScreen = TvScreen.Home) }
                 true
             }
             TvScreen.Search, TvScreen.History, TvScreen.AiRecommend -> {
@@ -2161,7 +2380,8 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.Live -> {
-                _state.update { it.copy(screen = TvScreen.Home) }
+                liveJob?.cancel()
+                _state.update { it.copy(screen = TvScreen.Home, liveLoading = false) }
                 true
             }
             TvScreen.PlatformLive -> {
@@ -2481,35 +2701,36 @@ class TvBoxViewModel(
     }
 
     private fun loadLiveChannels() {
+        val current = _state.value
+        if (current.screen != TvScreen.Live) return
         liveJob?.cancel()
+        _state.update { it.copy(liveLoading = true, liveError = null) }
+        if (!current.appSettingsLoaded) return
+        val sources = current.appSettings.tvSources
         liveJob = viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    screen = TvScreen.Live,
-                    liveLoading = true,
-                    liveError = null,
-                )
+            try {
+                val channels = liveRepository.getChannels(sources)
+                currentCoroutineContext().ensureActive()
+                _state.update {
+                    it.copy(
+                        liveChannels = channels,
+                        liveChannelIndex = it.liveChannelIndex.coerceIn(0, channels.lastIndex.coerceAtLeast(0)),
+                        liveLineIndex = 0,
+                        liveLoading = false,
+                        liveError = null,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        liveChannels = emptyList(),
+                        liveLoading = false,
+                        liveError = error.userMessage(),
+                    )
+                }
             }
-            runCatching { liveRepository.getChannels() }
-                .onSuccess { channels ->
-                    _state.update {
-                        it.copy(
-                            liveChannels = channels,
-                            liveChannelIndex = it.liveChannelIndex.coerceIn(0, (channels.lastIndex).coerceAtLeast(0)),
-                            liveLineIndex = 0,
-                            liveLoading = false,
-                            liveError = if (channels.isEmpty()) "没有可用直播频道" else null,
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            liveLoading = false,
-                            liveError = error.userMessage(),
-                        )
-                    }
-                }
         }
     }
 
@@ -2787,6 +3008,7 @@ class TvBoxViewModel(
         activeAiConfigServer = null
         activeVideoConfigServer?.stop()
         activeVideoConfigServer = null
+        closeTvSourceQr()
         super.onCleared()
     }
 }

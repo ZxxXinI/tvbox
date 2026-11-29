@@ -28,6 +28,34 @@ import java.util.concurrent.atomic.AtomicReference
 
 class PhoneConfigServerTest {
     @Test
+    fun tvSourceFormAcceptsSuffixlessHttpAddressOnlyWithCurrentToken() = withScope { scope ->
+        val received = AtomicReference<String>()
+        val server = tvSourcePhoneForm(
+            scope,
+            onSubmit = { url ->
+                received.set(url)
+                PhoneFormSubmission.Accepted
+            },
+            onExpired = {},
+            hostProvider = ::loopback,
+        )
+        try {
+            val url = server.start()
+            val submit = url.substringBefore("/?") + "/tv-source"
+            val address = "http://example.test/iptv?group=basic"
+            val fields = "address=${encode(address)}"
+            assertEquals(403, request(submit, fields).code)
+            assertEquals(400, request(submit, "${tokenForm(url)}&address=${encode("file:///tmp/list.m3u")}").code)
+            assertEquals(null, received.get())
+            assertEquals(200, request(submit, "${tokenForm(url)}&$fields").code)
+            assertEquals(address, received.get())
+            awaitClosed(server)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun bothConfigFormsRequireTheCurrentQrSession() = withScope { scope ->
         val ai = aiConfigServer(scope, AiProviders.default, "test-model",
             onSubmit = { _, _ -> error("A read must never save settings") }, hostProvider = ::loopback)

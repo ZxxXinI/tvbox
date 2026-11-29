@@ -1,5 +1,9 @@
 ﻿# 平台直播（斗鱼）- 2026-08-01
 
+## 2026-11-28 21:50 - 简化直播页标题
+
+- `PlatformLiveBrowserScreen.kt` 将默认主题的平台直播页左上角标题改为「直播」，与影院主题一致。 [返回主日志](README.md)
+
 ## 2026-11-20 11:23 - 影院主题直播浏览界面
 
 - 将 `DefaultPlatformLiveScreen.kt` 扩展至共用的 `app/src/main/java/com/tvbox/app/ui/PlatformLiveBrowserScreen.kt`。影院主题宽屏采用左侧平台及收藏栏，右侧显示分类标题、搜索和二级分类标签。窄屏的平台入口改为横排，默认主题保留原横排结构。

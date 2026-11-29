@@ -1,5 +1,38 @@
 ﻿package com.tvbox.app.domain
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+
+internal fun parseCustomM3uChannels(raw: String): List<LiveChannel> {
+    val lines = raw.removePrefix("\uFEFF").lineSequence().map(String::trim)
+    val header = lines.firstOrNull(String::isNotEmpty).orEmpty().takeWhile { !it.isWhitespace() }
+    if (!header.equals("#EXTM3U", ignoreCase = true)) {
+        throw IOException("请选择 UTF-8 编码的 M3U 频道列表。")
+    }
+    if (lines.any { it.startsWith("#EXT-X-", ignoreCase = true) }) {
+        throw IOException("这是单个节目或频道的 HLS 播放清单，请选择 M3U 频道列表。")
+    }
+    val channels = parseM3uLiveChannels(raw).mapNotNull { channel ->
+        val playable = channel.lines.filter { it.url.toHttpUrlOrNull() != null }
+        channel.copy(lines = playable).takeIf { channel.name.isNotBlank() && playable.isNotEmpty() }
+    }
+    if (channels.isEmpty()) throw IOException("列表中没有可用条目，请检查频道名称和 HTTP(S) 播放地址。")
+    return channels
+}
+
+internal fun mergeLiveChannels(catalogs: List<List<LiveChannel>>): List<LiveChannel> {
+    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<String, LiveChannelLine>>()
+    for (catalog in catalogs) {
+        for (channel in catalog) {
+            val lines = channels.getOrPut(LiveChannelKey(channel.groupName, channel.name)) { linkedMapOf() }
+            for (line in channel.lines) lines.putIfAbsent(line.url, line)
+        }
+    }
+    return channels.entries.mapIndexed { index, (key, lines) ->
+        LiveChannel(index + 1, key.groupName, key.channelName, lines.values.toList())
+    }
+}
+
 fun parseLiveChannels(raw: String): List<LiveChannel> {
     if (raw.lineSequence().any { it.trimStart().startsWith("#EXTINF", ignoreCase = true) }) {
         return parseM3uLiveChannels(raw)

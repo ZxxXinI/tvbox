@@ -56,6 +56,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val dismiss = { editor = null }
     val homeSourceFocus = remember { FocusRequester() }
     val aiProviderFocus = remember { FocusRequester() }
+    val tvSourcesFocus = remember { FocusRequester() }
     LaunchedEffect(state.settingsReturnScreen) {
         if (state.settingsReturnScreen == TvScreen.AiRecommend) aiProviderFocus.requestPlayerControlFocus()
     }
@@ -68,11 +69,21 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             homeSourceFocus.requestPlayerControlFocus()
         }
     }
+    var tvSourcesOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(state.tvSourceEditor != null) {
+        if (state.tvSourceEditor != null) {
+            tvSourcesOpened = true
+        } else if (tvSourcesOpened) {
+            tvSourcesOpened = false
+            tvSourcesFocus.requestPlayerControlFocus()
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, actions) {
         fun closePhoneForms() {
             actions.closeAiConfigDialog()
             actions.closeVideoApiConfigDialog()
+            actions.closeTvSourceQr()
         }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) closePhoneForms()
@@ -81,7 +92,13 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             closePhoneForms()
+            actions.dismissTvSourceEditor()
         }
+    }
+
+    state.tvSourceEditor?.let { editorState ->
+        TvSourceManager(editorState, settings.tvSources.customSources, actions)
+        return
     }
 
     when (editor) {
@@ -220,6 +237,16 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         SettingsDivider()
                         SettingsRow("扫码添加接口", onClick = actions::openVideoApiConfigDialog)
                     }
+                    SettingsGroup("电视源") {
+                        SettingsSwitchRow("使用 TVBox 默认源", settings.tvSources.useDefaultSources, actions::setDefaultTvSources)
+                        SettingsDivider()
+                        SettingsRow(
+                            "自定义电视源", "${settings.tvSources.customSources.size} 个来源",
+                            enabled = state.appSettingsLoaded,
+                            modifier = Modifier.focusRequester(tvSourcesFocus),
+                            onClick = actions::openTvSourceManager,
+                        )
+                    }
                     SettingsGroup("大模型") {
                         SettingsRow("服务商", provider.name, modifier = Modifier.focusRequester(aiProviderFocus)) {
                             editor = SettingsEditor.Provider
@@ -291,7 +318,7 @@ private fun SettingsColumns(
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, Modifier.padding(start = 2.dp), style = MaterialTheme.typography.titleSmall)
         Surface(
@@ -306,12 +333,12 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun SettingsDivider() {
+internal fun SettingsDivider() {
     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
 }
 
 @Composable
-private fun SettingsRow(
+internal fun SettingsRow(
     title: String,
     value: String = "",
     enabled: Boolean = true,
@@ -341,7 +368,7 @@ private fun SettingsSwitchRow(title: String, checked: Boolean, onCheckedChange: 
 }
 
 @Composable
-private fun SettingsRowContent(
+internal fun SettingsRowContent(
     title: String,
     value: String,
     enabled: Boolean,

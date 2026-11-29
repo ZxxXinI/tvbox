@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -79,7 +82,6 @@ import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.PlaybackBufferDecision
 import com.tvbox.app.domain.PlaybackBufferMonitor
 import com.tvbox.app.domain.DeviceMode
-import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.PageSurface
 import kotlinx.coroutines.delay
@@ -92,22 +94,74 @@ fun LiveScreen(
     val session = rememberPlaybackSession()
     BindPlaybackSession(session, null)
     PageSurface { padding ->
+        val sources = state.appSettings.tvSources
         when {
             state.liveLoading -> LoadingState(
                 text = "正在加载直播源",
                 modifier = Modifier.padding(padding),
             )
-            state.liveError != null -> ErrorState(
-                message = state.liveError,
-                onRetry = actions::refreshLive,
-                modifier = Modifier.padding(padding),
-            )
-            state.liveChannels.isEmpty() -> ErrorState(
-                message = "没有可用直播频道",
-                onRetry = actions::refreshLive,
+            state.liveError != null || state.liveChannels.isEmpty() -> LiveSourcesUnavailable(
+                error = state.liveError,
+                noSources = !sources.useDefaultSources && sources.customSources.isEmpty(),
+                actions = actions,
                 modifier = Modifier.padding(padding),
             )
             else -> LivePlayerScreen(state = state, actions = actions, session = session)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LiveSourcesUnavailable(
+    error: String?,
+    noSources: Boolean,
+    actions: TvBoxViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val sourceFocus = remember { FocusRequester() }
+    LaunchedEffect(noSources) { sourceFocus.requestPlayerControlFocus() }
+    Column(modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("电视", style = MaterialTheme.typography.headlineMedium)
+            SettingsActionButton("返回", { actions.goBack() })
+        }
+        Column(
+            Modifier.fillMaxWidth().weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                if (noSources) "还没有电视源" else "没有可用直播频道",
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                if (noSources) "默认电视源已关闭。请导入本地 M3U 文件，或添加一个订阅地址。"
+                else error ?: "请检查电视源设置后重试。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SettingsActionButton(
+                    if (noSources) "添加电视源" else "电视源设置",
+                    actions::openTvSourceManager,
+                    modifier = Modifier.focusRequester(sourceFocus),
+                )
+                if (noSources) {
+                    SettingsActionButton("开启默认源", { actions.setDefaultTvSources(true) })
+                } else {
+                    SettingsActionButton("重试", actions::refreshLive)
+                }
+            }
         }
     }
 }

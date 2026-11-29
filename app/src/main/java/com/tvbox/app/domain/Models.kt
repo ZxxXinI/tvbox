@@ -71,6 +71,7 @@ data class PagedMovies(
     val movies: List<Movie>,
 )
 
+@Serializable
 data class LiveChannel(
     val number: Int,
     val groupName: String,
@@ -78,6 +79,7 @@ data class LiveChannel(
     val lines: List<LiveChannelLine>,
 )
 
+@Serializable
 data class LiveChannelLine(
     val name: String,
     val url: String,

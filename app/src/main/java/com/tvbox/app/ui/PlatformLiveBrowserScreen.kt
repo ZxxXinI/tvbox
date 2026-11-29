@@ -103,7 +103,7 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
                             Text("直播", style = MaterialTheme.typography.titleMedium, color = TvColors.TextSecondary)
                         }
                     } else {
-                        Text("直播(5)", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("直播", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     }
                     if (!usePlatformRail) {
                         PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)

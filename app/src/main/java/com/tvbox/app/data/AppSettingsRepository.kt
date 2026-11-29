@@ -7,6 +7,7 @@ import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.CustomAiConfig
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.VideoScaleMode
@@ -53,6 +54,9 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
                 json.decodeFromString<Map<String, Int>>(prefs.getString(KEY_INTRO_SKIP_OVERRIDES, "{}").orEmpty())
                     .mapValues { it.value.coerceIn(0, MAX_INTRO_SKIP_SECONDS) }
             }.getOrDefault(emptyMap()),
+            tvSources = runCatching {
+                json.decodeFromString<TvSourceSettings>(prefs.getString(KEY_TV_SOURCES, "{}").orEmpty())
+            }.getOrDefault(TvSourceSettings()),
         )
     }
 
@@ -74,6 +78,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
             .putString(KEY_DEVICE_MODE, settings.deviceMode.storageKey)
             .putInt(KEY_INTRO_SKIP_DEFAULT, settings.defaultIntroSkipSeconds.coerceIn(0, MAX_INTRO_SKIP_SECONDS))
             .putString(KEY_INTRO_SKIP_OVERRIDES, json.encodeToString(settings.introSkipOverrides))
+            .putString(KEY_TV_SOURCES, json.encodeToString(settings.tvSources))
             .apply()
         settings
     }
@@ -115,5 +120,6 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
         const val KEY_DEVICE_MODE = "device_mode"
         const val KEY_INTRO_SKIP_DEFAULT = "intro_skip_default_seconds"
         const val KEY_INTRO_SKIP_OVERRIDES = "intro_skip_movie_overrides"
+        const val KEY_TV_SOURCES = "tv_sources"
     }
 }

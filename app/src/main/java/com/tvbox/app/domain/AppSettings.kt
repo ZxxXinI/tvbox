@@ -17,6 +17,23 @@ data class AppSettings(
     val deviceMode: DeviceMode = DeviceMode.Television,
     val defaultIntroSkipSeconds: Int = 0,
     val introSkipOverrides: Map<String, Int> = emptyMap(),
+    val tvSources: TvSourceSettings = TvSourceSettings(),
+)
+
+@Serializable
+data class TvSourceSettings(
+    val useDefaultSources: Boolean = true,
+    val customSources: List<CustomTvSource> = emptyList(),
+)
+
+@Serializable
+data class CustomTvSource(
+    val id: String,
+    val name: String,
+    val subscriptionUrl: String?,
+    val selectedGroups: Set<String>,
+    val channelCount: Int,
+    val localChannels: List<LiveChannel> = emptyList(),
 )
 
 enum class DeviceMode(val storageKey: String, val displayName: String, val description: String) {
