@@ -290,7 +290,7 @@ internal fun phoneFormLocalAddress(): String = NetworkInterface.getNetworkInterf
     .flatMap { it.inetAddresses.toList() }
     .filterIsInstance<Inet4Address>()
     .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }?.hostAddress
-    ?: error("未找到局域网地址。手机和盒子需要处于可互通的同一局域网。")
+    ?: error("未找到可用的网络地址。请确认盒子已联网，手机已连接同一网络的 WIFI。")
 
 private const val EXPIRED_MESSAGE = "二维码已失效，请回到电视重新打开。"
 internal const val PHONE_FORM_TTL_MILLIS = 5 * 60_000L

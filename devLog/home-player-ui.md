@@ -1,5 +1,15 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-11-29 10:29 - 首页点播分类筛选
+
+- `TvBoxApp.kt` 和 `HomeCatalogFilterRows.kt` 为默认主题和影院主题共用的首页添加动态筛选区。选中电影或连续剧后展开可用的「类型」「板块」「年份」行。各行可独立恢复为「全部」，热播隐藏筛选区。
+- `HomeCatalogFilters.kt`、`Models.kt` 和 `MacCmsDtos.kt` 使用源的原生子分类及片单元数据整理选项。电影类型使用源的子分类，剧集板块使用其原有地区分类。地区别名如「香港」「中国香港」归到统一显示项。
+- `MacCmsApi.kt` 和 `MovieRepository.kt` 将已选条件发送到验证过的接口，按条件区分缓存。返回数据与条件不符时提示重试。实测量子、电影天堂、暴风、非凡的电影三条件组合及第二页均有效；电影天堂和非凡的剧集类型参数已组合验证。
+- `TvBoxViewModel.kt` 在影片重新加载及翻页时维持筛选；切换一级分类、热播或影视源时清除上一组条件。「类型」「板块」「年份」随当前接口实际能力显示。
+- `MovieRepositoryTest.kt`、`TvBoxBrowseRecoveryTest.kt` 覆盖组合请求、缓存隔离、翻页、筛选结果验证及一级分类切换。
+- 全量 162 项单元测试、签名 Release 构建和关键 Lint 通过。APK 的证书与正式版一致，ZIP 对齐通过。版本为 v1.4.3（10403），文件为 `app/build/outputs/tvbox-test-apks/TVBox-v1.4.3-home-filters-test-release.apk`，SHA-256 为 `19b1bee89185f8a0ccc7daa375e06cf1a826ead828e5f2828123241ea7fd2c07`。实机遥控器焦点待验收。
+- [返回主日志](README.md)
+
 ## 2026-11-28 08:59 - 详情页选集对齐与播放快捷键样式
 
 - 用户反馈详情页短集名靠左，长标题在单行按钮内被截断；同时要求长短按钮等宽等高，并统一播放页快捷键数字样式。

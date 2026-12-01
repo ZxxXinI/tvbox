@@ -3,10 +3,8 @@
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +21,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,13 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
@@ -59,15 +54,7 @@ fun SearchScreen(
     val grid = rememberLazyGridState()
     val returnFocus = rememberReturnFocus()
     val searchButtonFocus = remember { FocusRequester() }
-    val lifecycleOwner = LocalLifecycleOwner.current
     var handledPhoneNonce by rememberSaveable { mutableIntStateOf(0) }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) actions.closePhoneSearchDialog()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); actions.closePhoneSearchDialog() }
-    }
     if (state.phoneSearchDialogVisible) PhoneSearchDialog(state, actions)
     LaunchedEffect(state.phoneSearchCompletedNonce, state.phoneSearchDialogVisible,
         state.searchResults.isNotEmpty(), state.searchLoading) {
@@ -113,32 +100,34 @@ fun SearchScreen(
                 style = MaterialTheme.typography.headlineLarge,
             )
             Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedTextField(
-                    value = fieldValue,
-                    onValueChange = {
-                        fieldValue = it
-                        actions.updateSearchQuery(it.text)
-                    },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { Text("影片名称") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
-                )
-                SearchActionButton(
-                    text = if (state.searchLoading) "搜索中" else "搜索",
-                    onClick = actions::submitSearch,
-                    enabled = !state.searchLoading,
-                    modifier = Modifier.focusRequester(searchButtonFocus),
-                )
-                SearchActionButton(text = "返回", onClick = actions::goBack)
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            SearchActionButton(text = "手机扫码输入 · 菜单键", onClick = actions::openPhoneSearchDialog)
+            PhoneSearchInputRow(
+                onPhoneInput = actions::openPhoneSearchDialog,
+                fontScale = state.appSettings.fontScale.typographyScale,
+                showMenuKey = true,
+                input = {
+                    OutlinedTextField(
+                        value = fieldValue,
+                        onValueChange = {
+                            fieldValue = it
+                            actions.updateSearchQuery(it.text)
+                        },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("影片名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
+                    )
+                },
+                actions = {
+                    SearchActionButton(
+                        text = if (state.searchLoading) "搜索中" else "搜索",
+                        onClick = actions::submitSearch,
+                        enabled = !state.searchLoading,
+                        modifier = Modifier.focusRequester(searchButtonFocus),
+                    )
+                    SearchActionButton(text = "返回", onClick = actions::goBack)
+                },
+            )
             Spacer(modifier = Modifier.height(16.dp))
             val searchProgress = state.searchTotalSources.takeIf { it > 0 }?.let { total ->
                 buildString {

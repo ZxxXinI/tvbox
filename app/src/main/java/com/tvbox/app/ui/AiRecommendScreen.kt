@@ -72,7 +72,8 @@ fun AiRecommendScreen(
     }
 
     val findFocusRequester = remember { FocusRequester() }
-    val inputEnabled = !state.aiLoading && !state.aiVoiceListening && state.aiResolvingKeyword == null
+    val inputEnabled = state.aiInputEnabled
+    if (state.phoneSearchDialogVisible) PhoneSearchDialog(state, actions)
 
     LaunchedEffect(Unit) {
         runCatching { findFocusRequester.requestFocus() }
@@ -89,37 +90,38 @@ fun AiRecommendScreen(
                 style = MaterialTheme.typography.headlineLarge,
             )
             Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = state.aiQuery,
-                    onValueChange = actions::updateAiQuery,
-                    modifier = Modifier.weight(1f),
-                    enabled = inputEnabled,
-                    singleLine = true,
-                    label = { Text("例如：悬疑电视剧推荐") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { actions.submitAiRecommendation() }),
-                )
-                AiActionButton(
-                    text = if (state.aiLoading) "找片中" else "找片",
-                    onClick = { actions.submitAiRecommendation() },
-                    modifier = Modifier.focusRequester(findFocusRequester),
-                    enabled = inputEnabled,
-                )
-                AiActionButton(
-                    text = "换一批",
-                    onClick = { actions.refreshAiRecommendationBatch() },
-                    enabled = inputEnabled && state.aiResults.isNotEmpty(),
-                )
-                AiActionButton(
-                    text = "返回",
-                    onClick = actions::goBack,
-                )
-            }
+            PhoneSearchInputRow(
+                onPhoneInput = actions::openPhoneSearchDialog,
+                fontScale = state.appSettings.fontScale.typographyScale,
+                phoneInputEnabled = inputEnabled,
+                showMenuKey = true,
+                input = {
+                    OutlinedTextField(
+                        value = state.aiQuery,
+                        onValueChange = actions::updateAiQuery,
+                        modifier = Modifier.weight(1f),
+                        enabled = inputEnabled,
+                        singleLine = true,
+                        label = { Text("例如：悬疑电视剧推荐", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { actions.submitAiRecommendation() }),
+                    )
+                },
+                actions = {
+                    AiActionButton(
+                        text = if (state.aiLoading) "找片中" else "找片",
+                        onClick = { actions.submitAiRecommendation() },
+                        modifier = Modifier.focusRequester(findFocusRequester),
+                        enabled = inputEnabled,
+                    )
+                    AiActionButton(
+                        text = "换一批",
+                        onClick = { actions.refreshAiRecommendationBatch() },
+                        enabled = inputEnabled && state.aiResults.isNotEmpty(),
+                    )
+                    AiActionButton(text = "返回", onClick = actions::goBack)
+                },
+            )
             Spacer(modifier = Modifier.height(12.dp))
             AiQuickPromptRow(
                 enabled = inputEnabled,

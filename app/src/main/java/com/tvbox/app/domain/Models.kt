@@ -32,6 +32,7 @@ data class Movie(
     val duration: String,
     val description: String,
     val playSources: List<PlaySource>,
+    val genres: List<String> = emptyList(),
 ) {
     val subtitle: String
         get() = listOf(year, area, language, remarks)
@@ -84,6 +85,19 @@ data class LiveChannelLine(
     val name: String,
     val url: String,
 )
+
+data class LiveChannelSource(
+    val id: String,
+    val name: String,
+    val channels: List<LiveChannel>,
+)
+
+data class LiveChannelCatalog(val sources: List<LiveChannelSource> = emptyList()) {
+    val allChannels: List<LiveChannel> = mergeLiveChannels(sources.map { it.channels })
+
+    fun channelsFor(sourceId: String?): List<LiveChannel> =
+        if (sourceId == null) allChannels else sources.firstOrNull { it.id == sourceId }?.channels.orEmpty()
+}
 
 data class PlatformLiveChannel(
     val number: Int,

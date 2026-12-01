@@ -5,6 +5,9 @@ import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.normalizeResumeTitle
 import com.tvbox.app.domain.resumeEpisodeIndex
 import com.tvbox.app.domain.Category
+import com.tvbox.app.domain.HomeCatalogFilters
+import com.tvbox.app.domain.catalogYear
+import com.tvbox.app.domain.homeFilterSupport
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PagedMovies
 import com.tvbox.app.domain.PlaySource
@@ -49,7 +52,12 @@ interface MovieRepository {
 
     suspend fun probeHomeCatalog(apiLineId: String): PagedMovies = getHomeCatalogMovies(apiLineId, page = 1)
 
-    suspend fun getMoviesByTypeIds(apiLineId: String, page: Int, typeIds: List<Int>): PagedMovies
+    suspend fun getMoviesByTypeIds(
+        apiLineId: String,
+        page: Int,
+        typeIds: List<Int>,
+        filters: HomeCatalogFilters = HomeCatalogFilters(),
+    ): PagedMovies
     suspend fun getDetail(apiLineId: String, id: Int): Movie?
     suspend fun getResumeDetail(apiLineId: String, id: Int): Movie? = getDetail(apiLineId, id)
 
@@ -135,28 +143,33 @@ class DefaultMovieRepository(
         )
     }
 
-    override suspend fun getMoviesByTypeIds(apiLineId: String, page: Int, typeIds: List<Int>): PagedMovies = withContext(Dispatchers.IO) {
+    override suspend fun getMoviesByTypeIds(
+        apiLineId: String,
+        page: Int,
+        typeIds: List<Int>,
+        filters: HomeCatalogFilters,
+    ): PagedMovies = withContext(Dispatchers.IO) {
         val line = requireLine(apiLineId)
         val distinctTypeIds = typeIds
             .filter { it > 0 }
             .distinct()
 
-        if (distinctTypeIds.isEmpty()) {
-            return@withContext getMovies(apiLineId = apiLineId, page = page)
+        if (filters.isActive) {
+            check(line.homeFilterSupport().accepts(filters)) { "当前视频源不支持所选筛选条件" }
         }
-
-        if (distinctTypeIds.size == 1) {
-            return@withContext getMovies(apiLineId = apiLineId, page = page, typeId = distinctTypeIds.single())
+        if (distinctTypeIds.size <= 1) {
+            return@withContext loadMovies(line, page, distinctTypeIds.singleOrNull(), filters = filters)
         }
 
         val requestedPage = page.coerceAtLeast(1)
+        val permits = Semaphore(if (filters.isActive) MAX_PARALLEL_SOURCE_REQUESTS else distinctTypeIds.size)
         val results = coroutineScope {
             distinctTypeIds.map { typeId ->
                 async {
                     try {
-                        Result.success(
-                            loadMovies(line = line, page = requestedPage, typeId = typeId),
-                        )
+                        permits.withPermit {
+                            Result.success(loadMovies(line, requestedPage, typeId, filters = filters))
+                        }
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Throwable) {
@@ -167,7 +180,7 @@ class DefaultMovieRepository(
         }
 
         val pages = results.mapNotNull { it.getOrNull() }
-        if (pages.isEmpty()) {
+        if (pages.isEmpty() || (filters.isActive && pages.size != distinctTypeIds.size)) {
             throw results.firstNotNullOfOrNull { it.exceptionOrNull() }
                 ?: IllegalStateException("分类数据加载失败")
         }
@@ -472,21 +485,33 @@ class DefaultMovieRepository(
         keyword: String? = null,
         allowCachedEmpty: Boolean = true,
         bypassCache: Boolean = false,
+        filters: HomeCatalogFilters = HomeCatalogFilters(),
     ): PagedMovies {
         val normalizedKeyword = keyword?.trim().orEmpty()
-        val key = "movies:${line.cacheIdentity}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword"
+        val key = "movies:${line.cacheIdentity}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword:$filters"
         if (!bypassCache) {
             moviesCache.get(key, nowMs())
                 ?.takeIf { allowCachedEmpty || it.movies.isNotEmpty() }
                 ?.let { return it }
         }
         val result = withFallback(line) { api ->
-            api.getVod(
+            val response = api.getVod(
                 action = "videolist",
                 page = page.coerceAtLeast(1),
                 typeId = typeId,
                 keyword = normalizedKeyword.takeIf { it.isNotBlank() },
-            ).toPagedMovies(line)
+                area = filters.area,
+                year = filters.year,
+                genre = filters.genre,
+            )
+            if (filters.isActive) {
+                check(response.list.all { item ->
+                    (filters.area == null || item.vodArea.contains(filters.area, ignoreCase = true)) &&
+                        (filters.year == null || item.vodYear.catalogYear() == filters.year) &&
+                        (filters.genre == null || item.vodClass.contains(filters.genre, ignoreCase = true))
+                }) { "当前视频源返回了与筛选条件不符的影片，请重试" }
+            }
+            response.toPagedMovies(line)
         }
         moviesCache.put(key, result, nowMs() + MOVIES_CACHE_TTL_MS)
         return result

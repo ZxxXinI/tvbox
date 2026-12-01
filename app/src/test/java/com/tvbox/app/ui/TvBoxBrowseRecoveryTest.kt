@@ -4,6 +4,10 @@ import com.tvbox.app.data.DefaultPlatformLiveRepository
 import com.tvbox.app.data.DoubanHotCategory
 import com.tvbox.app.data.DoubanHotRepository
 import com.tvbox.app.data.HistoryRepository
+import com.tvbox.app.data.DefaultLiveRepository
+import com.tvbox.app.data.LiveRepository
+import com.tvbox.app.data.LOCAL_TV_SOURCE_PATH_EXAMPLE
+import com.tvbox.app.data.LocalTvPathPermissionRequired
 import com.tvbox.app.data.MovieDetailUpdate
 import com.tvbox.app.data.MovieRepository
 import com.tvbox.app.data.AppSettingsRepository
@@ -15,6 +19,7 @@ import com.tvbox.app.data.PlatformLiveCategoryTree
 import com.tvbox.app.data.PlatformLiveFavoritesRepository
 import com.tvbox.app.data.PlatformLiveRepository
 import com.tvbox.app.data.PlatformLiveRoomsPage
+import com.tvbox.app.data.PhoneSearchMode
 import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.AiModelConfig
@@ -22,6 +27,13 @@ import com.tvbox.app.domain.AiProviders
 import com.tvbox.app.domain.AiRecommendationResult
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.DoubanHotItem
+import com.tvbox.app.domain.HomeCatalogFacets
+import com.tvbox.app.domain.HomeCatalogFilters
+import com.tvbox.app.domain.LiveChannel
+import com.tvbox.app.domain.LiveChannelCatalog
+import com.tvbox.app.domain.LiveChannelLine
+import com.tvbox.app.domain.LiveChannelSource
+import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PagedDoubanHotMovies
 import com.tvbox.app.domain.PagedMovies
@@ -35,8 +47,12 @@ import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.WatchHistoryItem
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URLEncoder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -48,6 +64,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +74,126 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvBoxBrowseRecoveryTest {
+    @Test
+    fun switchingSourcesScopesChannelNumbersAndRefreshRetainsThePlayingChannel() = runBlocking {
+        val shared = LiveChannel(1, "央视", "新闻", listOf(LiveChannelLine("线路1", "https://example.test/a")))
+        val local = shared.copy(lines = listOf(LiveChannelLine("线路1", "https://example.test/b")))
+        val sports = local.copy(number = 2, groupName = "体育", name = "赛事")
+        val defaultSource = LiveChannelSource("default", "默认源", listOf(shared))
+        val localSource = LiveChannelSource("local", "本地源", listOf(local, sports))
+        var catalog = LiveChannelCatalog(listOf(defaultSource, localSource))
+        val live = object : LiveRepository {
+            override suspend fun getCatalog(settings: TvSourceSettings) = catalog
+            override suspend fun getSubscription(url: String) = emptyList<LiveChannel>()
+        }
+        withViewModel(live = live) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openLive()
+            val all = vm.await { it.liveChannels.isNotEmpty() && !it.liveLoading }
+            assertNull(all.liveSourceId)
+            assertEquals(2, all.liveChannels.first().lines.size)
+
+            assertTrue(vm.selectLiveChannelNumber(2, "local"))
+            assertEquals("local", vm.state.value.liveSourceId)
+            assertEquals("赛事", vm.state.value.liveChannels[vm.state.value.liveChannelIndex].name)
+            assertTrue(vm.selectLiveChannelNumber(1))
+            assertEquals(local.lines, vm.state.value.liveChannels[vm.state.value.liveChannelIndex].lines)
+            vm.playPreviousLiveChannel()
+            assertEquals("赛事", vm.state.value.liveChannels[vm.state.value.liveChannelIndex].name)
+
+            catalog = LiveChannelCatalog(listOf(defaultSource, localSource.copy(channels = listOf(
+                sports.copy(number = 1), local.copy(number = 2),
+            ))))
+            vm.refreshLive()
+            val refreshed = vm.await { !it.liveLoading && it.liveChannelIndex == 0 }
+            assertEquals("赛事", refreshed.liveChannels[refreshed.liveChannelIndex].name)
+            catalog = LiveChannelCatalog(listOf(defaultSource))
+            vm.refreshLive()
+            val recovered = vm.await { !it.liveLoading && it.liveSourceId == null }
+            assertEquals(listOf(shared), recovered.liveChannels)
+        }
+    }
+
+    @Test
+    fun localTvFilePickerOffersThePathFallbackAndRetriesItAfterPermission() = runBlocking {
+        var allowed = false
+        val attempted = mutableListOf<String>()
+        val channel = LiveChannel(1, "央视", "测试频道", listOf(LiveChannelLine("线路1", "https://example.test/live.m3u8")))
+        withViewModel(localTvFileReader = { path ->
+            attempted += path
+            if (!allowed) throw LocalTvPathPermissionRequired()
+            "iptv.m3u" to listOf(channel)
+        }) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openSettings()
+            vm.openTvSourceManager()
+            vm.openTvLocalImport()
+            assertTrue(vm.state.value.tvSourceEditor?.pickerRequested == true)
+            vm.onTvLocalPickerOpened()
+            assertFalse(vm.state.value.tvSourceEditor?.pickerRequested == true)
+            assertEquals(TvSourceInputMode.LocalFile, vm.state.value.tvSourceEditor?.inputMode)
+
+            vm.updateTvLocalFilePath(LOCAL_TV_SOURCE_PATH_EXAMPLE)
+            vm.previewTvLocalFilePath()
+            val blocked = vm.await { it.tvSourceEditor?.pathPermissionRequired == true }
+            assertEquals(LOCAL_TV_SOURCE_PATH_EXAMPLE, blocked.tvSourceEditor?.filePath)
+            allowed = true
+            vm.previewTvLocalFilePath()
+            val preview = vm.await { it.tvSourceEditor?.preview != null }
+            assertEquals(listOf(channel), preview.tvSourceEditor?.preview?.channels)
+            assertFalse(preview.tvSourceEditor?.pathPermissionRequired == true)
+            assertEquals(List(2) { "/storage/emulated/0/Download/iptv.m3u" }, attempted)
+            vm.saveTvSource()
+            val source = vm.state.value.appSettings.tvSources.customSources.single()
+            assertEquals("iptv.m3u", source.name)
+            assertEquals(listOf(channel), source.localChannels)
+        }
+    }
+
+    @Test
+    fun homeCatalogOptionsFollowTheParentAndFiltersStayActiveAcrossCategoryAndPageChanges() = runBlocking {
+        val line = apiLine.copy(baseUrls = listOf("https://api.dyttcj.com/api.php/provide/vod/at/json/"))
+        val categories = listOf(Category(1, 0, "电影片"), Category(7, 1, "喜剧片"), Category(2, 0, "连续剧"))
+        val filterCalls = mutableListOf<Triple<Int, List<Int>, HomeCatalogFilters>>()
+        val source = Movies(listOf(line)).apply {
+            catalog = { page ->
+                PagedMovies(page, 3, 30, line, categories, listOf(
+                    movie(page).copy(year = "2025", area = "中国香港 / 香港", genres = listOf("喜剧")),
+                ))
+            }
+            filteredCatalog = { page, types, filters ->
+                filterCalls += Triple(page, types, filters)
+                catalog(page)
+            }
+        }
+
+        withViewModel(movies = source) { vm ->
+            vm.await { !it.homeLoading && it.categories == categories }
+            assertEquals(HomeCatalogFacets(), vm.state.value.homeCatalogFacets)
+            vm.selectParentCategory(1)
+            val film = vm.await { !it.homeLoading && it.homeCatalogFacets.years.isNotEmpty() }
+            assertEquals(listOf(2025), film.homeCatalogFacets.years)
+            assertEquals("中国香港", film.homeCatalogFacets.areas.single().label)
+            vm.selectChildCategory(7)
+            val applied = HomeCatalogFilters(area = "香港", year = 2025)
+            vm.selectHomeCatalogFilters(applied)
+            vm.await { !it.homeLoading && it.movies.isNotEmpty() }
+            vm.loadNextPage()
+            vm.await { !it.loadingMore && it.page == 2 }
+            assertTrue(Triple(2, listOf(7), applied) in filterCalls)
+            vm.selectChildCategory(null)
+            assertEquals(applied, vm.state.value.homeCatalogFilters)
+
+            vm.selectParentCategory(2)
+            val series = vm.await { !it.homeLoading && it.homeCatalogFacets.genres.isNotEmpty() }
+            assertEquals(HomeCatalogFilters(), series.homeCatalogFilters)
+            assertTrue(series.homeCatalogFacets.areas.isEmpty())
+            assertEquals(listOf("喜剧"), series.homeCatalogFacets.genres)
+            vm.selectDoubanHot()
+            assertEquals(HomeCatalogFacets(), vm.state.value.homeCatalogFacets)
+        }
+    }
+
     @Test
     fun aiWithoutConfigurationOpensSetupAndDoesNotSendRequests() = runBlocking {
         val requests = mutableListOf<String>()
@@ -71,6 +208,8 @@ class TvBoxBrowseRecoveryTest {
             vm.openAiRecommend()
             assertEquals(TvScreen.AiRecommend, vm.state.value.screen)
             assertFalse(vm.state.value.aiConfigured)
+            vm.openPhoneSearchDialog()
+            assertFalse(vm.state.value.phoneSearchDialogVisible)
 
             vm.submitAiRecommendation("悬疑电影")
             vm.refreshAiRecommendationBatch()
@@ -86,6 +225,43 @@ class TvBoxBrowseRecoveryTest {
             vm.openSettings()
             assertTrue(vm.goBack())
             assertEquals(TvScreen.Home, vm.state.value.screen)
+        }
+    }
+
+    @Test
+    fun phoneInputStartsAiRecommendationOnTvAndClosesTheSession() = runBlocking {
+        val provider = AiProviders.default
+        val settings = Settings(AppSettings(
+            homeSourcePromptHandled = true,
+            aiModelConfigs = mapOf(provider.id to AiModelConfig("chosen-model", "fixture-key")),
+        ))
+        val prompt = "适合全家看的喜剧电影"
+        val ai = object : AiRecommendationRepository {
+            override suspend fun getRecommendations(query: String, userConfig: AiRequestConfig): AiRecommendationResult {
+                assertTrue(query.contains(prompt))
+                assertEquals("chosen-model", userConfig.model)
+                return AiRecommendationResult("扫码推荐结果", emptyList())
+            }
+        }
+        withViewModel(settings = settings, ai = ai) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openAiRecommend()
+            vm.openPhoneSearchDialog()
+            val dialog = vm.await { it.phoneSearchUrl != null }
+            assertEquals(PhoneSearchMode.AiRecommend, dialog.phoneSearchSessionMode)
+            val url = requireNotNull(dialog.phoneSearchUrl)
+            val page = phoneInputRequest(url)
+            assertEquals(200, page.first)
+            assertTrue(page.second.contains("找片需求"))
+            val body = "${URI(url).rawQuery}&query=${URLEncoder.encode(prompt, "UTF-8")}"
+            val submitted = phoneInputRequest(url.substringBefore("/?") + "/search", body)
+            assertEquals(200, submitted.first)
+            assertTrue(submitted.second.contains("AI 推荐结果"))
+            val result = vm.await { it.aiTitle == "扫码推荐结果" && !it.phoneSearchDialogVisible }
+            assertEquals(prompt, result.aiQuery)
+            assertTrue(result.searchQuery.isEmpty())
+            assertEquals(0, result.phoneSearchCompletedNonce)
+            assertNull(result.phoneSearchUrl)
         }
     }
 
@@ -662,8 +838,10 @@ class TvBoxBrowseRecoveryTest {
         movies: Movies = Movies(),
         douban: DoubanHotRepository = Douban { _, _ -> throw IOException("Douban unavailable") },
         platformLive: PlatformLiveRepository = DefaultPlatformLiveRepository(),
+        live: LiveRepository = DefaultLiveRepository(),
         settings: Settings = Settings(AppSettings(homeSourcePromptHandled = true)),
         ai: AiRecommendationRepository = DefaultAiRecommendationRepository(),
+        localTvFileReader: suspend (String) -> Pair<String, List<LiveChannel>> = { error("Unused test reader") },
         test: suspend (TvBoxViewModel) -> Unit,
     ) {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
@@ -672,6 +850,7 @@ class TvBoxBrowseRecoveryTest {
                 repository = movies,
                 doubanHotRepository = douban,
                 platformLiveRepository = platformLive,
+                liveRepository = live,
                 aiRecommendationRepository = ai,
                 appSettingsRepository = settings,
                 historyRepository = object : HistoryRepository {
@@ -684,6 +863,8 @@ class TvBoxBrowseRecoveryTest {
                     override suspend fun toggleFavorite(room: PlatformLiveRoom) = listOf(room)
                 },
                 platformLiveServiceUrl = "https://test.invalid/",
+                localTvFileReader = localTvFileReader,
+                phoneSearchHostProvider = { "127.0.0.1" },
                 scope = scope,
             )
             test(vm)
@@ -694,6 +875,26 @@ class TvBoxBrowseRecoveryTest {
 
     private suspend fun TvBoxViewModel.await(predicate: (TvBoxUiState) -> Boolean): TvBoxUiState =
         withTimeout(2_000L) { state.first { predicate(it) } }
+
+    private suspend fun phoneInputRequest(url: String, body: String? = null): Pair<Int, String> =
+        withContext(Dispatchers.IO) {
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 2_000
+                connection.readTimeout = 2_000
+                if (body != null) {
+                    connection.requestMethod = "POST"
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = connection.responseCode
+                val stream = if (code >= 400) connection.errorStream else connection.inputStream
+                code to stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     private class Douban(private val load: suspend (Int, Boolean) -> PagedDoubanHotMovies) : DoubanHotRepository {
         override suspend fun getRecentHot(page: Int, forceRefresh: Boolean, category: DoubanHotCategory) =
@@ -713,6 +914,7 @@ class TvBoxBrowseRecoveryTest {
     private class Movies(override val apiLines: List<ApiLine> = listOf(apiLine)) : MovieRepository {
         var catalog: suspend (Int) -> PagedMovies =
             { page -> PagedMovies(page, 1, 1, apiLine, listOf(category), listOf(movie())) }
+        var filteredCatalog: (suspend (Int, List<Int>, HomeCatalogFilters) -> PagedMovies)? = null
         var probe: suspend (String) -> PagedMovies = { catalog(1) }
         var resumeCandidates: ((WatchHistoryItem) -> Flow<Movie>)? = null
         var detail: (String, Int) -> Flow<MovieDetailUpdate> = { _, _ -> emptyFlow() }
@@ -722,7 +924,12 @@ class TvBoxBrowseRecoveryTest {
         override fun updateCustomApiLines(customApiLines: List<ApiLine>) = Unit
         override suspend fun getCategories(apiLineId: String) = listOf(category)
         override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?) = catalog(page)
-        override suspend fun getMoviesByTypeIds(apiLineId: String, page: Int, typeIds: List<Int>) = catalog(page)
+        override suspend fun getMoviesByTypeIds(
+            apiLineId: String,
+            page: Int,
+            typeIds: List<Int>,
+            filters: HomeCatalogFilters,
+        ): PagedMovies = filteredCatalog?.invoke(page, typeIds, filters) ?: catalog(page)
         override suspend fun getDetail(apiLineId: String, id: Int): Movie? = null
         override suspend fun getResumeDetail(apiLineId: String, id: Int) = resume(apiLineId, id)
         override suspend fun probeHomeCatalog(apiLineId: String) = probe(apiLineId)

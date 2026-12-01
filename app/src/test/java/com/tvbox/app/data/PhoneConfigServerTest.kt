@@ -28,6 +28,40 @@ import java.util.concurrent.atomic.AtomicReference
 
 class PhoneConfigServerTest {
     @Test
+    fun tvLocalFileFormShowsAnExampleAndSendsTheDevicePathOnce() = withScope { scope ->
+        val received = AtomicReference<String>()
+        val server = tvSourcePhoneForm(
+            scope,
+            onSubmit = { path ->
+                received.set(path)
+                PhoneFormSubmission.Accepted
+            },
+            onExpired = {},
+            hostProvider = ::loopback,
+            localFile = true,
+        )
+        try {
+            val url = server.start()
+            val form = request(url)
+            assertEquals(200, form.code)
+            assertTrue(form.body.contains(LOCAL_TV_SOURCE_PATH_EXAMPLE))
+            assertTrue(form.body.contains("在电视上的完整路径"))
+            val submit = url.substringBefore("/?") + "/tv-source"
+            val properPath = "file:///storage/emulated/0/TV/我的 列表.m3u8"
+            val fields = "path=${encode(properPath)}"
+            assertEquals(403, request(submit, fields).code)
+            val badPath = "path=${encode("https://example.test/list.m3u")}"
+            assertEquals(400, request(submit, "${tokenForm(url)}&$badPath").code)
+            assertEquals(null, received.get())
+            assertEquals(200, request(submit, "${tokenForm(url)}&$fields").code)
+            assertEquals(properPath, received.get())
+            awaitClosed(server)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun tvSourceFormAcceptsSuffixlessHttpAddressOnlyWithCurrentToken() = withScope { scope ->
         val received = AtomicReference<String>()
         val server = tvSourcePhoneForm(

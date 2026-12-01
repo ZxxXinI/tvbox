@@ -2,6 +2,7 @@
 
 import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.Category
+import com.tvbox.app.domain.HomeCatalogFilters
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.resumeEpisodeIndex
 import kotlinx.coroutines.CompletableDeferred
@@ -21,6 +22,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MovieRepositoryTest {
+    @Test
+    fun homeCatalogCombinesTypeAreaYearAndGenreAndKeepsThemOnNextPage() = runBlocking {
+        val source = ApiLine("filtered", "筛选源", listOf("https://api.ffzyapi.com/api.php/provide/vod/"))
+        val filters = HomeCatalogFilters(area = "香港", year = 2025, genre = "喜剧")
+        val calls = mutableListOf<Triple<Int?, Int?, HomeCatalogFilters>>()
+        val api = fakeApi(onFilters = { page, type, selection -> calls += Triple(page, type, selection) }) {
+                _, page, _, _, _, _ ->
+            response(vod(requireNotNull(page), "香港喜剧", year = "2025").copy(vodArea = "中国香港", vodClass = "喜剧,爱情"))
+        }
+        val repo = repository(listOf(source), mapOf(source.baseUrls.single() to api))
+
+        repo.getMoviesByTypeIds(source.id, page = 1, typeIds = listOf(7))
+        val first = repo.getMoviesByTypeIds(source.id, page = 1, typeIds = listOf(7), filters = filters)
+        val second = repo.getMoviesByTypeIds(source.id, page = 2, typeIds = listOf(7), filters = filters)
+        repo.getMoviesByTypeIds(source.id, page = 1, typeIds = listOf(7), filters = filters)
+
+        assertEquals(listOf("喜剧", "爱情"), first.movies.single().genres)
+        assertEquals(2, second.movies.single().id)
+        assertEquals(listOf(Triple(1, 7, HomeCatalogFilters()), Triple(1, 7, filters), Triple(2, 7, filters)), calls)
+    }
+
+    @Test
+    fun homeCatalogRejectsUnverifiedFallbacksAndResponsesIgnoringTheFilter() = runBlocking {
+        val supported = ApiLine("supported", "支持年份", listOf("https://360zy.com/api.php/provide/vod/"))
+        val withUnknownFallback = supported.copy(id = "mixed", baseUrls = supported.baseUrls + "https://unknown.test/")
+        val api = fakeApi { _, _, _, _, _, _ -> response(vod(1, "未筛选", year = "2026")) }
+        val repo = repository(listOf(supported, withUnknownFallback), mapOf(supported.baseUrls.single() to api))
+        val filters = HomeCatalogFilters(year = 2025)
+
+        val unsupported = runCatching { repo.getMoviesByTypeIds(withUnknownFallback.id, 1, listOf(7), filters) }
+        assertTrue(unsupported.exceptionOrNull()?.message.orEmpty().contains("不支持"))
+        val ignored = runCatching { repo.getMoviesByTypeIds(supported.id, 1, listOf(7), filters) }
+        assertTrue(ignored.exceptionOrNull()?.message.orEmpty().contains("不符"))
+    }
+
     @Test
     fun searchCountsEmptyResponsesAsSuccessfulAndRetriesSourcesInCooldown() = runBlocking {
         val primary = line("primary")
@@ -509,6 +545,7 @@ class MovieRepositoryTest {
     }
 
     private fun fakeApi(
+        onFilters: (Int?, Int?, HomeCatalogFilters) -> Unit = { _, _, _ -> },
         handler: suspend (
             action: String,
             page: Int?,
@@ -526,7 +563,13 @@ class MovieRepositoryTest {
                 keyword: String?,
                 hours: Int?,
                 ids: String?,
-            ): MacCmsResponse = handler(action, page, typeId, keyword, hours, ids)
+                area: String?,
+                year: Int?,
+                genre: String?,
+            ): MacCmsResponse {
+                onFilters(page, typeId, HomeCatalogFilters(area, year, genre))
+                return handler(action, page, typeId, keyword, hours, ids)
+            }
         }
     }
 

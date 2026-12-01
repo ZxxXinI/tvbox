@@ -76,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import com.tvbox.app.domain.Category
+import com.tvbox.app.domain.HomeCatalogFilters
+import com.tvbox.app.domain.homeCatalogKind
 import com.tvbox.app.domain.AiProviders
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.ui.components.AppHeader
@@ -476,6 +478,7 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
                     onHot = actions::selectDoubanHot,
                     onParent = actions::selectParentCategory,
                     onChild = actions::selectChildCategory,
+                    onFilters = actions::selectHomeCatalogFilters,
                     hotCategoryModifier = Modifier.focusRequester(allCategoryFocusRequester),
                 )
                 Spacer(modifier = Modifier.height(if (cinemaTheme) 20.dp else 14.dp))
@@ -757,7 +760,7 @@ internal fun PhoneConfigDialog(
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(instructions, style = MaterialTheme.typography.bodyMedium)
-                        Text("请使用同一局域网内的手机，二维码 5 分钟有效。")
+                        Text("手机请连接设备所在网络的 WIFI。二维码 5 分钟有效。")
                         Text(
                             text = url,
                             color = MaterialTheme.colorScheme.primary,
@@ -836,7 +839,8 @@ private fun HomeCategoryRows(
     contentWidth: Dp,
     onHot: () -> Unit,
     onParent: (Int) -> Unit,
-    onChild: (Int) -> Unit,
+    onChild: (Int?) -> Unit,
+    onFilters: (HomeCatalogFilters) -> Unit,
     hotCategoryModifier: Modifier = Modifier,
 ) {
     val defaultHome = state.appSettings.theme == TvTheme.Default
@@ -880,14 +884,17 @@ private fun HomeCategoryRows(
             }
             if (inlineCount) DefaultHomeFeedCount(state.total, state.page)
         }
-        if (selectedParent != null && childCategories.isNotEmpty()) {
+        val catalogKind = selectedParent?.homeCatalogKind()
+        if (state.homeFeedMode == HomeFeedMode.Catalog && catalogKind != null) {
+            HomeCatalogFilterRows(state, catalogKind, childCategories, onChild, onFilters)
+        } else if (selectedParent != null && childCategories.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     HomeCategory(
                         label = selectedParent.allChildrenLabel(),
                         selected = state.selectedCategoryId == null,
                         defaultHome = defaultHome,
-                        onClick = { onParent(selectedParent.id) },
+                        onClick = { onChild(null) },
                     )
                 }
                 items(childCategories, key = { it.id }) { category ->
@@ -952,7 +959,7 @@ private fun MovieGrid(
     modifier: Modifier = Modifier,
 ) {
     var loadMoreFocused by remember { mutableStateOf(false) }
-    val contextKey = "${state.selectedApiLineId}:${state.homeFeedMode}:${state.selectedParentCategoryId}:${state.selectedCategoryId}"
+    val contextKey = "${state.selectedApiLineId}:${state.homeFeedMode}:${state.selectedParentCategoryId}:${state.selectedCategoryId}:${state.homeCatalogFilters}"
     var savedContext by rememberSaveable { mutableStateOf(contextKey) }
     LaunchedEffect(contextKey) {
         if (savedContext != contextKey) {

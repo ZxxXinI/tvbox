@@ -6,6 +6,7 @@ import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PagedMovies
 import com.tvbox.app.domain.cleanHtml
 import com.tvbox.app.domain.isBlockedContent
+import com.tvbox.app.domain.metadataTokens
 import com.tvbox.app.domain.parsePlaySources
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -144,6 +145,7 @@ data class VodDto(
             playSources = parsePlaySources(vodPlayFrom, vodPlayUrl).map { source ->
                 source.copy(lineId = apiLine.id, lineName = apiLine.name, movieId = vodId)
             },
+            genres = cleanHtml(vodClass).metadataTokens(),
         )
     }
 }

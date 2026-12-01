@@ -1,8 +1,9 @@
 ﻿package com.tvbox.app.data
 
 import com.tvbox.app.domain.LiveChannel
+import com.tvbox.app.domain.LiveChannelCatalog
+import com.tvbox.app.domain.LiveChannelSource
 import com.tvbox.app.domain.TvSourceSettings
-import com.tvbox.app.domain.mergeLiveChannels
 import com.tvbox.app.domain.parseCustomM3uChannels
 import com.tvbox.app.domain.parseLiveChannels
 import kotlinx.coroutines.CancellationException
@@ -30,7 +31,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 interface LiveRepository {
-    suspend fun getChannels(settings: TvSourceSettings = TvSourceSettings()): List<LiveChannel>
+    suspend fun getCatalog(settings: TvSourceSettings): LiveChannelCatalog
+    suspend fun getChannels(settings: TvSourceSettings = TvSourceSettings()): List<LiveChannel> =
+        getCatalog(settings).allChannels
     suspend fun getSubscription(url: String): List<LiveChannel>
 }
 
@@ -45,29 +48,38 @@ class DefaultLiveRepository(
         .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
-    override suspend fun getChannels(settings: TvSourceSettings): List<LiveChannel> = coroutineScope {
-        if (!settings.useDefaultSources && settings.customSources.isEmpty()) return@coroutineScope emptyList()
+    override suspend fun getCatalog(settings: TvSourceSettings): LiveChannelCatalog = coroutineScope {
+        if (!settings.useDefaultSources && settings.customSources.isEmpty()) return@coroutineScope LiveChannelCatalog()
 
         val defaults = if (settings.useDefaultSources) async { available { loadDefaultChannels() } } else null
         val permits = Semaphore(4)
         val custom = settings.customSources.map { source ->
             async {
                 permits.withPermit {
-                    available {
+                    val channels = available {
                         val channels = source.subscriptionUrl?.let { getSubscription(it) } ?: source.localChannels
                         channels.filter { it.groupName in source.selectedGroups }
+                    }
+                    channels.takeIf { it.isNotEmpty() }?.let {
+                        LiveChannelSource(
+                            source.id,
+                            source.name,
+                            it.mapIndexed { index, channel -> channel.copy(number = index + 1) },
+                        )
                     }
                 }
             }
         }.awaitAll()
-        val merged = mergeLiveChannels(listOfNotNull(defaults?.await()) + custom)
-        if (merged.isEmpty()) {
+        val defaultSource = defaults?.await()?.takeIf { it.isNotEmpty() }
+            ?.let { LiveChannelSource("tvbox-default", "TVBox 默认源", it) }
+        val catalog = LiveChannelCatalog(listOfNotNull(defaultSource) + custom.filterNotNull())
+        if (catalog.allChannels.isEmpty()) {
             throw IOException(
                 if (settings.customSources.isEmpty()) "所有直播源均加载失败"
                 else "没有加载到可用条目，请检查电视源设置后重试。",
             )
         }
-        merged
+        catalog
     }
 
     override suspend fun getSubscription(url: String): List<LiveChannel> {

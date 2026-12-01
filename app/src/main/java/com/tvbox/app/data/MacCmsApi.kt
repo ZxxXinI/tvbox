@@ -20,6 +20,9 @@ interface MacCmsApi {
         @Query("wd") keyword: String? = null,
         @Query("h") hours: Int? = null,
         @Query("ids") ids: String? = null,
+        @Query("area") area: String? = null,
+        @Query("year") year: Int? = null,
+        @Query("class") genre: String? = null,
     ): MacCmsResponse
 }
 

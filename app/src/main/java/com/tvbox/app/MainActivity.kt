@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
 import com.tvbox.app.data.DefaultAppUpdateRepository
 import com.tvbox.app.data.videoSourceCatalogRepository
+import com.tvbox.app.data.LocalTvSourceFileReader
 import com.tvbox.app.data.DefaultDoubanHotRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.SharedAppSettingsRepository
@@ -128,11 +129,13 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             val current = viewModel.state.value
-            val onSearch = current.screen == TvScreen.Search
+            val mode = current.phoneSearchMode.takeUnless {
+                current.screen == TvScreen.AiRecommend && !current.aiInputEnabled
+            }
             when (event.action) {
-                KeyEvent.ACTION_DOWN -> if (searchMenuShortcut.keyDown(onSearch, event.repeatCount)) return true
+                KeyEvent.ACTION_DOWN -> if (searchMenuShortcut.keyDown(mode, event.repeatCount)) return true
                 KeyEvent.ACTION_UP -> {
-                    val result = searchMenuShortcut.keyUp(onSearch, current.phoneSearchDialogVisible, event.isCanceled)
+                    val result = searchMenuShortcut.keyUp(mode, current.phoneSearchDialogVisible, event.isCanceled)
                     if (result.openScanner) viewModel.openPhoneSearchDialog()
                     if (result.consumed) return true
                 }
@@ -461,6 +464,7 @@ private class TvBoxViewModelFactory(
             playbackHealthRepository = SharedPlaybackHealthRepository(activity.applicationContext),
             historyRepository = SharedHistoryRepository(activity.applicationContext),
             platformLiveFavoritesRepository = SharedPlatformLiveFavoritesRepository(activity.applicationContext),
+            localTvFileReader = LocalTvSourceFileReader(activity.applicationContext)::read,
         ) as T
     }
 }

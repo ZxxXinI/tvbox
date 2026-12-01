@@ -13,6 +13,9 @@ import com.tvbox.app.data.DefaultDoubanHotRepository
 import com.tvbox.app.data.DoubanHotRepository
 import com.tvbox.app.data.HistoryRepository
 import com.tvbox.app.data.LiveRepository
+import com.tvbox.app.data.LOCAL_TV_SOURCE_PATH_HINT
+import com.tvbox.app.data.LocalTvPathPermissionRequired
+import com.tvbox.app.data.normalizeLocalTvSourcePath
 import com.tvbox.app.data.MovieRepository
 import com.tvbox.app.data.VideoSourceCatalogRepository
 import com.tvbox.app.data.MovieDetailUpdate
@@ -23,6 +26,8 @@ import com.tvbox.app.data.PlatformLiveFavoritesRepository
 import com.tvbox.app.data.PhoneFormServer
 import com.tvbox.app.data.PhoneFormSubmission
 import com.tvbox.app.data.PhoneSearchServer
+import com.tvbox.app.data.PhoneSearchMode
+import com.tvbox.app.data.phoneFormLocalAddress
 import com.tvbox.app.data.aiConfigServer
 import com.tvbox.app.data.customAiConfigServer
 import com.tvbox.app.data.userAiRequestConfigOrNull
@@ -45,7 +50,13 @@ import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.CustomVideoApiLine
 import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.DoubanHotItem
+import com.tvbox.app.domain.HomeCatalogFacets
+import com.tvbox.app.domain.HomeCatalogFilters
+import com.tvbox.app.domain.homeCatalogKind
+import com.tvbox.app.domain.homeFilterSupport
+import com.tvbox.app.domain.observe
 import com.tvbox.app.domain.LiveChannel
+import com.tvbox.app.domain.LiveChannelCatalog
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PlaybackAgent
 import com.tvbox.app.domain.PlaybackAgentDecision
@@ -84,6 +95,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
+import kotlin.coroutines.ContinuationInterceptor
 
 enum class TvScreen {
     Home,
@@ -133,6 +145,8 @@ data class TvBoxUiState(
     val homeFeedMode: HomeFeedMode = HomeFeedMode.DoubanHot,
     val selectedParentCategoryId: Int? = null,
     val selectedCategoryId: Int? = null,
+    val homeCatalogFilters: HomeCatalogFilters = HomeCatalogFilters(),
+    val homeCatalogFacets: HomeCatalogFacets = HomeCatalogFacets(),
     val movies: List<Movie> = emptyList(),
     val doubanHotMovies: List<DoubanHotItem> = emptyList(),
     val doubanHotFallbackActive: Boolean = false,
@@ -166,13 +180,14 @@ data class TvBoxUiState(
     val playerEpisodeIndex: Int = 0,
     val playerStartPositionMs: Long = 0L,
     val playerCanSkipIntro: Boolean = false,
-    val phoneSearchDialogVisible: Boolean = false,
+    val phoneSearchSessionMode: PhoneSearchMode? = null,
     val phoneSearchUrl: String? = null,
     val phoneSearchError: String? = null,
     val phoneSearchCompletedNonce: Int = 0,
     val playerSpeed: Float = 1f,
     val playerPlayWhenReady: Boolean = true,
-    val liveChannels: List<LiveChannel> = emptyList(),
+    val liveCatalog: LiveChannelCatalog = LiveChannelCatalog(),
+    val liveSourceId: String? = null,
     val liveChannelIndex: Int = 0,
     val liveLineIndex: Int = 0,
     val liveLoading: Boolean = false,
@@ -229,6 +244,9 @@ data class TvBoxUiState(
     val videoApiConfigServerError: String? = null,
     val videoApiConfigSavedMessage: String? = null,
 ) {
+    val liveChannels: List<LiveChannel>
+        get() = liveCatalog.channelsFor(liveSourceId)
+
     val canLoadMore: Boolean
         get() = page < pageCount && homeError == null && !homeLoading && !loadingMore
 
@@ -253,6 +271,19 @@ data class TvBoxUiState(
     internal val aiConfigured: Boolean
         get() = appSettings.userAiRequestConfigOrNull() != null
 
+    internal val aiInputEnabled: Boolean
+        get() = appSettingsLoaded && aiConfigured && !aiLoading && !aiVoiceListening && aiResolvingKeyword == null
+
+    internal val phoneSearchMode: PhoneSearchMode?
+        get() = when (screen) {
+            TvScreen.Search -> PhoneSearchMode.Search
+            TvScreen.AiRecommend -> PhoneSearchMode.AiRecommend
+            else -> null
+        }
+
+    val phoneSearchDialogVisible: Boolean
+        get() = phoneSearchSessionMode != null && phoneSearchSessionMode == phoneSearchMode
+
     internal val showCinemaNavigation: Boolean
         get() = appSettings.theme == TvTheme.Cinema && when (screen) {
             TvScreen.Live, TvScreen.Player, TvScreen.PlatformLive -> false
@@ -273,6 +304,10 @@ class TvBoxViewModel(
     private val historyRepository: HistoryRepository,
     private val platformLiveFavoritesRepository: PlatformLiveFavoritesRepository,
     private val platformLiveServiceUrl: String = BuildConfig.PLATFORM_LIVE_SERVICE_URL,
+    private val localTvFileReader: suspend (String) -> Pair<String, List<LiveChannel>> = {
+        error("当前设备无法读取文件路径。")
+    },
+    private val phoneSearchHostProvider: () -> String = ::phoneFormLocalAddress,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ViewModel(scope) {
     private val _state = MutableStateFlow(TvBoxUiState())
@@ -390,6 +425,8 @@ class TvBoxViewModel(
                     selectedApiLineId = active?.id.orEmpty(),
                     selectedParentCategoryId = null,
                     selectedCategoryId = null,
+                    homeCatalogFilters = HomeCatalogFilters(),
+                    homeCatalogFacets = HomeCatalogFacets(),
                     categories = emptyList(),
                     movies = emptyList(),
                     doubanHotMovies = emptyList(),
@@ -424,6 +461,8 @@ class TvBoxViewModel(
                 homeFeedMode = HomeFeedMode.DoubanHot,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
+                homeCatalogFilters = HomeCatalogFilters(),
+                homeCatalogFacets = HomeCatalogFacets(),
                 movies = emptyList(),
                 doubanHotMovies = emptyList(),
                 doubanHotFallbackActive = false,
@@ -438,12 +477,14 @@ class TvBoxViewModel(
 
     fun selectParentCategory(parentCategoryId: Int) {
         val current = _state.value
-        if (current.selectedParentCategoryId == parentCategoryId && current.selectedCategoryId == null) return
+        if (current.selectedParentCategoryId == parentCategoryId && current.homeFeedMode == HomeFeedMode.Catalog) return
         _state.update {
             it.copy(
                 homeFeedMode = HomeFeedMode.Catalog,
                 selectedParentCategoryId = parentCategoryId,
                 selectedCategoryId = null,
+                homeCatalogFilters = HomeCatalogFilters(),
+                homeCatalogFacets = HomeCatalogFacets(),
                 movies = emptyList(),
                 doubanHotFallbackActive = false,
                 homeNotice = null,
@@ -455,7 +496,7 @@ class TvBoxViewModel(
         loadHomePage(reset = true)
     }
 
-    fun selectChildCategory(categoryId: Int) {
+    fun selectChildCategory(categoryId: Int?) {
         val current = _state.value
         if (current.selectedCategoryId == categoryId) return
         val parentCategoryId = current.categories
@@ -468,6 +509,8 @@ class TvBoxViewModel(
                 homeFeedMode = HomeFeedMode.Catalog,
                 selectedParentCategoryId = parentCategoryId,
                 selectedCategoryId = categoryId,
+                homeCatalogFilters = if (parentCategoryId == current.selectedParentCategoryId) it.homeCatalogFilters else HomeCatalogFilters(),
+                homeCatalogFacets = if (parentCategoryId == current.selectedParentCategoryId) it.homeCatalogFacets else HomeCatalogFacets(),
                 movies = emptyList(),
                 doubanHotFallbackActive = false,
                 homeNotice = null,
@@ -476,6 +519,20 @@ class TvBoxViewModel(
                 total = 0,
             )
         }
+        loadHomePage(reset = true)
+    }
+
+    fun selectHomeCatalogFilters(filters: HomeCatalogFilters) {
+        val current = _state.value
+        if (current.homeFeedMode != HomeFeedMode.Catalog || current.selectedParentCategoryId == null ||
+            current.homeCatalogFilters == filters
+        ) return
+        val options = current.homeCatalogFacets
+        if ((filters.area != null && options.areas.none { it.value == filters.area }) ||
+            (filters.year != null && filters.year !in options.years) ||
+            (filters.genre != null && filters.genre !in options.genres)
+        ) return
+        _state.update { it.copy(homeCatalogFilters = filters) }
         loadHomePage(reset = true)
     }
 
@@ -553,6 +610,8 @@ class TvBoxViewModel(
                 selectedApiLineId = apiLineId,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
+                homeCatalogFilters = HomeCatalogFilters(),
+                homeCatalogFacets = HomeCatalogFacets(),
                 categories = emptyList(),
                 movies = emptyList(),
                 doubanHotMovies = emptyList(),
@@ -655,7 +714,36 @@ class TvBoxViewModel(
     }
 
     fun openTvSubscription() {
-        updateTvSourceEditor { it.copy(addressActive = true, error = null) }
+        closeTvSourceQr()
+        updateTvSourceEditor {
+            it.copy(inputMode = TvSourceInputMode.Subscription, pickerRequested = false, pathPermissionRequired = false, error = null)
+        }
+    }
+
+    fun openTvLocalImport() {
+        closeTvSourceQr()
+        updateTvSourceEditor {
+            it.copy(inputMode = TvSourceInputMode.LocalFile, pickerRequested = true, pathPermissionRequired = false, error = null)
+        }
+    }
+
+    fun onTvLocalPickerOpened() {
+        updateTvSourceEditor { it.copy(pickerRequested = false) }
+    }
+
+    fun updateTvLocalFilePath(path: String) {
+        updateTvSourceEditor { it.copy(filePath = path.take(2048), pathPermissionRequired = false, error = null) }
+    }
+
+    fun previewTvLocalFilePath() {
+        val editor = _state.value.tvSourceEditor ?: return
+        if (editor.inputMode != TvSourceInputMode.LocalFile) return
+        val path = normalizeLocalTvSourcePath(editor.filePath)
+        if (path == null) {
+            reportTvSourceError(LOCAL_TV_SOURCE_PATH_HINT)
+            return
+        }
+        previewLocalTvSource { localTvFileReader(path) }
     }
 
     fun updateTvSubscriptionAddress(address: String) {
@@ -664,6 +752,7 @@ class TvBoxViewModel(
 
     fun previewTvSubscription() {
         val editor = _state.value.tvSourceEditor ?: return
+        if (editor.inputMode != TvSourceInputMode.Subscription) return
         val url = normalizeTvSubscriptionUrl(editor.address)
         if (url == null) {
             reportTvSourceError("请输入有效的 HTTP(S) 订阅地址。")
@@ -679,9 +768,8 @@ class TvBoxViewModel(
     }
 
     fun previewLocalTvSource(read: suspend () -> Pair<String, List<LiveChannel>>) {
-        if (_state.value.tvSourceEditor == null) return
+        if (_state.value.tvSourceEditor?.inputMode != TvSourceInputMode.LocalFile) return
         closeTvSourceQr()
-        updateTvSourceEditor { it.copy(addressActive = false) }
         loadTvSourcePreview {
             val (name, channels) = read()
             TvSourceImportPreview(name, subscriptionUrl = null, channels)
@@ -690,7 +778,7 @@ class TvBoxViewModel(
 
     private fun loadTvSourcePreview(read: suspend () -> TvSourceImportPreview) {
         tvSourcePreviewJob?.cancel()
-        updateTvSourceEditor { it.copy(loading = true, error = null, preview = null) }
+        updateTvSourceEditor { it.copy(loading = true, error = null, preview = null, pathPermissionRequired = false) }
         tvSourcePreviewJob = viewModelScope.launch {
             try {
                 val preview = read()
@@ -702,13 +790,14 @@ class TvBoxViewModel(
                 reportTvSourceError(
                     if (error is SecurityException) "无法读取文件，请通过系统文件选择器重新选择。"
                     else error.userMessage(),
+                    pathPermissionRequired = error is LocalTvPathPermissionRequired,
                 )
             }
         }
     }
 
-    fun reportTvSourceError(message: String) {
-        updateTvSourceEditor { it.copy(loading = false, error = message) }
+    fun reportTvSourceError(message: String, pathPermissionRequired: Boolean = false) {
+        updateTvSourceEditor { it.copy(loading = false, error = message, pathPermissionRequired = pathPermissionRequired) }
     }
 
     fun toggleTvSourceGroup(group: String) {
@@ -753,7 +842,8 @@ class TvBoxViewModel(
         _state.update {
             it.copy(
                 appSettings = settings,
-                liveChannels = emptyList(),
+                liveCatalog = LiveChannelCatalog(),
+                liveSourceId = null,
                 liveChannelIndex = 0,
                 liveLineIndex = 0,
                 liveLoading = false,
@@ -766,24 +856,39 @@ class TvBoxViewModel(
 
     fun openTvSourceQr() {
         val current = _state.value
-        if (current.screen != TvScreen.Settings || current.tvSourceEditor?.addressActive != true) return
+        val editor = current.tvSourceEditor ?: return
+        val mode = editor.inputMode ?: return
+        if (current.screen != TvScreen.Settings || editor.loading) return
         closeTvSourceQr()
         updateTvSourceEditor { it.copy(qrVisible = true) }
         lateinit var form: PhoneFormServer
         form = tvSourcePhoneForm(
             scope = viewModelScope,
-            onSubmit = { url ->
+            onSubmit = { value ->
                 withContext(Dispatchers.Main.immediate) {
-                    if (activeTvSourceForm !== form || !form.isSessionActive || _state.value.screen != TvScreen.Settings) {
+                    val state = _state.value
+                    if (activeTvSourceForm !== form || !form.isSessionActive || state.screen != TvScreen.Settings ||
+                        state.tvSourceEditor?.inputMode != mode
+                    ) {
                         PhoneFormSubmission.Inactive("电视已离开扫码页面，请重新扫码。")
                     } else {
                         activeTvSourceForm = null
-                        updateTvSourceEditor { it.copy(address = url, qrVisible = false, qrUrl = null, qrError = null) }
-                        previewTvSubscription()
+                        closeTvSourceQr()
+                        when (mode) {
+                            TvSourceInputMode.LocalFile -> {
+                                updateTvLocalFilePath(value)
+                                previewTvLocalFilePath()
+                            }
+                            TvSourceInputMode.Subscription -> {
+                                updateTvSubscriptionAddress(value)
+                                previewTvSubscription()
+                            }
+                        }
                         PhoneFormSubmission.Accepted
                     }
                 }
             },
+            localFile = mode == TvSourceInputMode.LocalFile,
             onExpired = {
                 withContext(Dispatchers.Main.immediate) {
                     if (activeTvSourceForm === form) {
@@ -802,7 +907,7 @@ class TvBoxViewModel(
                 throw error
             } catch (error: Exception) {
                 if (activeTvSourceForm === form) {
-                    updateTvSourceEditor { it.copy(qrError = "无法生成二维码，请确认设备已连接局域网。") }
+                    updateTvSourceEditor { it.copy(qrError = "无法生成二维码。请确认设备已联网，手机已连接同一网络的 WIFI。") }
                 }
             }
         }
@@ -824,8 +929,10 @@ class TvBoxViewModel(
         tvSourcePreviewJob?.cancel()
         when {
             editor.preview != null || editor.loading ->
-                updateTvSourceEditor { it.copy(preview = null, loading = false, error = null) }
-            editor.addressActive -> updateTvSourceEditor { it.copy(addressActive = false, error = null) }
+                updateTvSourceEditor { it.copy(preview = null, loading = false, error = null, pathPermissionRequired = false) }
+            editor.inputMode != null -> updateTvSourceEditor {
+                it.copy(inputMode = null, error = null, pickerRequested = false, pathPermissionRequired = false)
+            }
             else -> {
                 dismissTvSourceEditor()
                 if (current.settingsReturnScreen == TvScreen.Live) {
@@ -1275,6 +1382,8 @@ class TvBoxViewModel(
                 appSettings = settings,
                 selectedParentCategoryId = null,
                 selectedCategoryId = null,
+                homeCatalogFilters = HomeCatalogFilters(),
+                homeCatalogFacets = HomeCatalogFacets(),
                 categories = emptyList(),
                 movies = emptyList(),
                 page = 1,
@@ -1295,34 +1404,53 @@ class TvBoxViewModel(
     }
 
     fun openPhoneSearchDialog() {
+        val current = _state.value
+        val mode = current.phoneSearchMode ?: return
+        if (mode == PhoneSearchMode.AiRecommend && !current.aiInputEnabled) return
         closePhoneSearchDialog()
-        if (_state.value.screen != TvScreen.Search) return
         val generation = phoneSearchGeneration
-        _state.update { it.copy(phoneSearchDialogVisible = true) }
+        val callbackDispatcher = viewModelScope.coroutineContext[ContinuationInterceptor] ?: Dispatchers.Main.immediate
+        _state.update { it.copy(phoneSearchSessionMode = mode) }
         val server = PhoneSearchServer(viewModelScope,
             onSubmit = { query ->
-                withContext(Dispatchers.Main.immediate) {
-                    if (generation != phoneSearchGeneration || !_state.value.phoneSearchDialogVisible ||
-                        _state.value.screen != TvScreen.Search || phoneSearchServer?.isSessionActive != true)
+                withContext(callbackDispatcher) {
+                    val state = _state.value
+                    if (generation != phoneSearchGeneration || !state.phoneSearchDialogVisible ||
+                        state.phoneSearchSessionMode != mode || phoneSearchServer?.isSessionActive != true ||
+                        (mode == PhoneSearchMode.AiRecommend && !state.aiInputEnabled)
+                    ) {
                         "扫码窗口已关闭或过期，请重新扫码。"
-                    else { updateSearchQuery(query); submitSearch(); null }
+                    } else {
+                        when (mode) {
+                            PhoneSearchMode.Search -> {
+                                updateSearchQuery(query)
+                                submitSearch()
+                            }
+                            PhoneSearchMode.AiRecommend -> submitAiRecommendation(query)
+                        }
+                        null
+                    }
                 }
             },
             onDelivered = {
-                withContext(Dispatchers.Main.immediate) {
+                withContext(callbackDispatcher) {
                     if (generation == phoneSearchGeneration) {
-                        _state.update { it.copy(phoneSearchCompletedNonce = it.phoneSearchCompletedNonce + 1) }
+                        if (mode == PhoneSearchMode.Search) {
+                            _state.update { it.copy(phoneSearchCompletedNonce = it.phoneSearchCompletedNonce + 1) }
+                        }
                         closePhoneSearchDialog()
                     }
                 }
             },
             onExpired = {
-                withContext(Dispatchers.Main.immediate) {
+                withContext(callbackDispatcher) {
                     if (generation == phoneSearchGeneration) _state.update {
                         it.copy(phoneSearchUrl = null, phoneSearchError = "二维码已过期，请重新生成。")
                     }
                 }
             },
+            hostProvider = phoneSearchHostProvider,
+            mode = mode,
         )
         phoneSearchServer = server
         phoneSearchStartJob = viewModelScope.launch {
@@ -1346,7 +1474,11 @@ class TvBoxViewModel(
         phoneSearchStartJob = null
         phoneSearchServer?.stop()
         phoneSearchServer = null
-        _state.update { it.copy(phoneSearchDialogVisible = false, phoneSearchUrl = null, phoneSearchError = null) }
+        _state.update { it.copy(phoneSearchSessionMode = null, phoneSearchUrl = null, phoneSearchError = null) }
+    }
+
+    internal fun closePhoneSearchDialogFor(mode: PhoneSearchMode) {
+        if (_state.value.phoneSearchSessionMode == mode) closePhoneSearchDialog()
     }
 
     fun updateAiQuery(query: String) {
@@ -2200,22 +2332,10 @@ class TvBoxViewModel(
         resolvePlatformLiveRoom()
     }
 
-    fun selectLiveChannel(index: Int) {
-        _state.update { state ->
-            val channels = state.liveChannels
-            if (channels.isEmpty()) return@update state
-            state.copy(
-                liveChannelIndex = index.coerceIn(0, channels.lastIndex),
-                liveLineIndex = 0,
-            )
-        }
-    }
-
-    fun selectLiveChannelNumber(number: Int): Boolean {
-        val index = number - 1
-        val channels = _state.value.liveChannels
-        if (index !in channels.indices) return false
-        selectLiveChannel(index)
+    fun selectLiveChannelNumber(number: Int, sourceId: String? = _state.value.liveSourceId): Boolean {
+        val index = _state.value.liveCatalog.channelsFor(sourceId).indexOfFirst { it.number == number }
+        if (index < 0) return false
+        _state.update { it.copy(liveSourceId = sourceId, liveChannelIndex = index, liveLineIndex = 0) }
         return true
     }
 
@@ -2351,6 +2471,10 @@ class TvBoxViewModel(
 
     fun goBack(): Boolean {
         val current = _state.value
+        if (current.phoneSearchDialogVisible) {
+            closePhoneSearchDialog()
+            return true
+        }
         val handled = when (current.screen) {
             TvScreen.Player -> {
                 stopHistoryRecovery()
@@ -2533,6 +2657,14 @@ class TvBoxViewModel(
             val selectedTypeId = current.selectedCategoryId
             val parentTypeIds = current.childCategoryIdsForSelectedParent()
             when {
+                current.homeCatalogFilters.isActive -> repository.getMoviesByTypeIds(
+                    apiLineId = current.selectedApiLineId,
+                    page = nextPage,
+                    typeIds = selectedTypeId?.let(::listOf) ?: parentTypeIds.ifEmpty {
+                        listOfNotNull(current.selectedParentCategoryId)
+                    },
+                    filters = current.homeCatalogFilters,
+                )
                 selectedTypeId != null -> repository.getMovies(
                     apiLineId = current.selectedApiLineId,
                     page = nextPage,
@@ -2584,6 +2716,12 @@ class TvBoxViewModel(
             }
         }
         currentCoroutineContext().ensureActive()
+        val kind = categories.firstOrNull { it.id == current.selectedParentCategoryId }?.homeCatalogKind()
+        val facets = when {
+            lineChanged || kind == null -> HomeCatalogFacets()
+            current.homeCatalogFilters.isActive -> current.homeCatalogFacets
+            else -> current.homeCatalogFacets.observe(result.movies, kind, result.apiLine.homeFilterSupport())
+        }
         val notice = when {
             doubanUnavailable -> "豆瓣热播暂时不可用，已显示${result.apiLine.name}最近更新"
             lineChanged -> "已切换到${result.apiLine.name}"
@@ -2593,6 +2731,8 @@ class TvBoxViewModel(
             it.copy(
                 selectedApiLineId = result.apiLine.id,
                 categories = categories,
+                homeCatalogFacets = facets,
+                homeCatalogFilters = if (lineChanged) HomeCatalogFilters() else it.homeCatalogFilters,
                 movies = if (reset) {
                     result.movies
                 } else {
@@ -2605,7 +2745,11 @@ class TvBoxViewModel(
                 loadingMore = false,
                 doubanHotFallbackActive = fromDouban || it.doubanHotFallbackActive,
                 homeNotice = if (reset) notice else it.homeNotice,
-                homeError = if (result.movies.isEmpty() && reset) "当前没有影片" else null,
+                homeError = when {
+                    result.movies.isNotEmpty() || !reset -> null
+                    current.homeCatalogFilters.isActive -> "没有符合筛选条件的影片"
+                    else -> "当前没有影片"
+                },
             )
         }
     }
@@ -2709,13 +2853,26 @@ class TvBoxViewModel(
         val sources = current.appSettings.tvSources
         liveJob = viewModelScope.launch {
             try {
-                val channels = liveRepository.getChannels(sources)
+                val catalog = liveRepository.getCatalog(sources)
                 currentCoroutineContext().ensureActive()
-                _state.update {
-                    it.copy(
-                        liveChannels = channels,
-                        liveChannelIndex = it.liveChannelIndex.coerceIn(0, channels.lastIndex.coerceAtLeast(0)),
-                        liveLineIndex = 0,
+                _state.update { state ->
+                    val previousChannel = state.liveChannels.getOrNull(state.liveChannelIndex)
+                    val previousLine = previousChannel?.lines?.getOrNull(state.liveLineIndex)?.url
+                    val sourceId = state.liveSourceId?.takeIf { catalog.channelsFor(it).isNotEmpty() }
+                    val channels = catalog.channelsFor(sourceId)
+                    val match = if (previousChannel == null) -1 else channels.indexOfFirst { channel ->
+                        channel.name == previousChannel.name && channel.groupName == previousChannel.groupName
+                    }
+                    val index = if (match >= 0) match
+                        else if (sourceId == state.liveSourceId) state.liveChannelIndex.coerceIn(0, channels.lastIndex.coerceAtLeast(0))
+                        else 0
+                    state.copy(
+                        liveCatalog = catalog,
+                        liveSourceId = sourceId,
+                        liveChannelIndex = index,
+                        liveLineIndex = if (match >= 0) {
+                            channels[match].lines.indexOfFirst { it.url == previousLine }.coerceAtLeast(0)
+                        } else 0,
                         liveLoading = false,
                         liveError = null,
                     )
@@ -2725,7 +2882,10 @@ class TvBoxViewModel(
             } catch (error: Exception) {
                 _state.update {
                     it.copy(
-                        liveChannels = emptyList(),
+                        liveCatalog = LiveChannelCatalog(),
+                        liveSourceId = null,
+                        liveChannelIndex = 0,
+                        liveLineIndex = 0,
                         liveLoading = false,
                         liveError = error.userMessage(),
                     )

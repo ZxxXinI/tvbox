@@ -10,8 +10,6 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -28,16 +25,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -178,6 +170,7 @@ private fun LivePlayerScreen(
     val currentChannel = channels[state.liveChannelIndex.coerceIn(0, channels.lastIndex)]
     val currentLine = currentChannel.lines[state.liveLineIndex.coerceIn(0, currentChannel.lines.lastIndex)]
     val latestLineUrl = rememberUpdatedState(currentLine.url)
+    val latestSourceId = rememberUpdatedState(state.liveSourceId)
 
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -204,7 +197,10 @@ private fun LivePlayerScreen(
     }
     val playbackWatchdog = remember { LivePlaybackWatchdog() }
     var channelListVisible by remember { mutableStateOf(false) }
-    var channelListInteraction by remember { mutableIntStateOf(0) }
+    var sourcePickerVisible by remember { mutableStateOf(false) }
+    var selectedBrowseSourceId by remember { mutableStateOf<String?>(null) }
+    val browseSourceId = selectedBrowseSourceId?.takeIf { id -> state.liveCatalog.sources.any { it.id == id } }
+    val latestBrowseSourceId = rememberUpdatedState(browseSourceId)
     var mobileControlsVisible by remember(isTelevision) { mutableStateOf(!isTelevision) }
     var mobileControlsInteraction by remember { mutableIntStateOf(0) }
     var channelNumberInput by remember { mutableStateOf("") }
@@ -225,12 +221,9 @@ private fun LivePlayerScreen(
     }
 
     fun showChannelList() {
+        if (channelListVisible) return
+        selectedBrowseSourceId = latestSourceId.value
         channelListVisible = true
-        channelListInteraction++
-    }
-
-    fun keepChannelListVisibleWhileBrowsing() {
-        if (channelListVisible) channelListInteraction++
     }
 
     fun showMobileControls() {
@@ -238,6 +231,12 @@ private fun LivePlayerScreen(
             mobileControlsVisible = true
             mobileControlsInteraction++
         }
+    }
+
+    fun closeChannelList() {
+        channelListVisible = false
+        sourcePickerVisible = false
+        showMobileControls()
     }
 
     fun handleNumberKey(number: Int): Boolean {
@@ -266,9 +265,8 @@ private fun LivePlayerScreen(
     }
 
     BackHandler(enabled = channelListVisible) {
-        channelListVisible = false
-        showMobileControls()
-        if (isTelevision) playerFocusRequester.requestFocus()
+        if (sourcePickerVisible) sourcePickerVisible = false
+        else closeChannelList()
     }
 
     DisposableEffect(activity, initialRequestedOrientation, isTelevision) {
@@ -375,15 +373,8 @@ private fun LivePlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        playerFocusRequester.requestFocus()
-    }
-
-    LaunchedEffect(isTelevision, channelListVisible, channelListInteraction) {
-        if (!isTelevision || !channelListVisible) return@LaunchedEffect
-        delay(CHANNEL_LIST_HIDE_DELAY_MS)
-        channelListVisible = false
-        playerFocusRequester.requestFocus()
+    LaunchedEffect(channelListVisible) {
+        if (!channelListVisible) playerFocusRequester.requestPlayerControlFocus()
     }
 
     LaunchedEffect(isTelevision, mobileControlsVisible, mobileControlsInteraction, channelListVisible) {
@@ -397,10 +388,14 @@ private fun LivePlayerScreen(
         delay(CHANNEL_NUMBER_COMMIT_DELAY_MS)
         val requestedChannel = channelNumberInput.toIntOrNull()
         channelNumberInput = ""
-        if (requestedChannel == null || !actions.selectLiveChannelNumber(requestedChannel)) {
+        val switched = if (requestedChannel == null) false
+            else if (channelListVisible) actions.selectLiveChannelNumber(requestedChannel, latestBrowseSourceId.value)
+            else actions.selectLiveChannelNumber(requestedChannel)
+        if (!switched) {
             showPrompt("无频道内容")
         } else {
             promptVisible = false
+            if (channelListVisible) closeChannelList()
         }
     }
 
@@ -439,7 +434,16 @@ private fun LivePlayerScreen(
             }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
-                when (event.nativeKeyEvent.keyCode) {
+                val keyCode = event.nativeKeyEvent.keyCode
+                if (channelListVisible && when (keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                        AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER,
+                        -> true
+                        else -> false
+                    }
+                ) return@onPreviewKeyEvent false
+                when (keyCode) {
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                         actions.playPreviousLiveChannel()
                         true
@@ -461,21 +465,11 @@ private fun LivePlayerScreen(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_UP -> {
-                        if (channelListVisible) {
-                            actions.playPreviousLiveChannel()
-                            keepChannelListVisibleWhileBrowsing()
-                        } else {
-                            actions.playPreviousLiveLine()
-                        }
+                        actions.playPreviousLiveLine()
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (channelListVisible) {
-                            actions.playNextLiveChannel()
-                            keepChannelListVisibleWhileBrowsing()
-                        } else {
-                            actions.playNextLiveLine()
-                        }
+                        actions.playNextLiveLine()
                         true
                     }
                     AndroidKeyEvent.KEYCODE_0,
@@ -554,31 +548,31 @@ private fun LivePlayerScreen(
                 isTelevision -> Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
-                    .width(260.dp)
+                    .width((maxWidth * TV_CHANNEL_PANEL_WIDTH_FRACTION).coerceIn(330.dp, 480.dp).coerceAtMost(maxWidth))
                 else -> Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxHeight()
-                    .width((maxWidth * MOBILE_LANDSCAPE_CHANNEL_PANEL_WIDTH_FRACTION).coerceIn(240.dp, 340.dp))
+                    .width((maxWidth * MOBILE_LANDSCAPE_CHANNEL_PANEL_WIDTH_FRACTION)
+                        .coerceIn(300.dp, 380.dp).coerceAtMost(maxWidth))
             }
-            LiveChannelList(
-                channels = channels,
-                selectedIndex = state.liveChannelIndex,
+            LiveChannelMenu(
+                state = state,
+                sourceId = browseSourceId,
+                sourcePickerVisible = sourcePickerVisible,
+                isTelevision = isTelevision,
                 isPortraitPhone = !isTelevision && isPortrait,
-                onClose = if (isTelevision) null else {
-                    {
-                        channelListVisible = false
-                        showMobileControls()
-                        playerFocusRequester.requestFocus()
+                onSourcePickerChange = { sourcePickerVisible = it },
+                onSourceSelected = { sourceId ->
+                    selectedBrowseSourceId = sourceId
+                    sourcePickerVisible = false
+                },
+                onChannelSelected = { channel ->
+                    if (actions.selectLiveChannelNumber(channel.number, browseSourceId)) {
+                        closeChannelList()
+                        showPrompt(channel.name)
                     }
                 },
-                onChannelClick = { index ->
-                    actions.selectLiveChannel(index)
-                    channelListVisible = false
-                    showPrompt(channels[index].name)
-                    showMobileControls()
-                    if (isTelevision) playerFocusRequester.requestFocus()
-                },
-                onInteraction = ::keepChannelListVisibleWhileBrowsing,
+                onClose = if (isTelevision) null else ::closeChannelList,
                 modifier = channelPanelModifier,
             )
         }
@@ -658,126 +652,6 @@ private fun LiveChannelBadge(
             text = "${channel.groupName} · ${channel.number}/$channelCount · 线路 ${lineIndex + 1}/$lineCount",
             color = Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun LiveChannelList(
-    channels: List<LiveChannel>,
-    selectedIndex: Int,
-    isPortraitPhone: Boolean,
-    onClose: (() -> Unit)?,
-    onChannelClick: (Int) -> Unit,
-    onInteraction: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val listState = rememberLazyListState()
-    val safeSelectedIndex = selectedIndex.coerceIn(0, channels.lastIndex)
-
-    LaunchedEffect(safeSelectedIndex) {
-        listState.animateScrollToItem(safeSelectedIndex)
-    }
-
-    Surface(
-        modifier = modifier
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent()
-                        onInteraction()
-                    }
-                }
-            },
-        shape = if (isPortraitPhone) {
-            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-        } else {
-            RoundedCornerShape(0.dp)
-        },
-        color = Color(0xEF101514),
-        contentColor = Color.White,
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            if (isPortraitPhone) {
-                Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp)
-                    .size(width = 36.dp, height = 3.dp).background(Color.White.copy(alpha = 0.25f), CircleShape))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("频道", style = MaterialTheme.typography.titleMedium)
-                    Text("共 ${channels.size} 个频道", style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.5f))
-                }
-                onClose?.let { close -> ControlButton("关闭", close) }
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            itemsIndexed(channels, key = { _, channel -> channel.number }) { index, channel ->
-                Column {
-                    if (index == 0 || channels[index - 1].groupName != channel.groupName) {
-                        Text(
-                            text = channel.groupName,
-                            color = Color.White.copy(alpha = 0.45f),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
-                    LiveChannelRow(
-                        channel = channel,
-                        selected = index == safeSelectedIndex,
-                        onClick = { onChannelClick(index) },
-                    )
-                }
-            }
-        }
-    }
-}
-}
-
-@Composable
-private fun LiveChannelRow(
-    channel: LiveChannel,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val accent = Color(0xFF7AE2BA)
-    val background = when { selected -> accent.copy(alpha = 0.1f); focused -> Color.White.copy(alpha = 0.1f); else -> Color.Transparent }
-    val contentColor = Color.White.copy(alpha = if (selected || focused) 1f else 0.78f)
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(background)
-            .border(1.dp, if (focused) accent else Color.Transparent, shape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = channel.number.toString(),
-            modifier = Modifier.width(34.dp),
-            color = if (selected) accent else Color.White.copy(alpha = 0.45f),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = channel.name,
-            modifier = Modifier.weight(1f),
-            color = contentColor,
-            style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -875,7 +749,6 @@ private fun Context.findActivityForLive(): Activity? = when (this) {
     else -> null
 }
 
-private const val CHANNEL_LIST_HIDE_DELAY_MS = 2_000L
 private const val MOBILE_CONTROLS_HIDE_DELAY_MS = 4_000L
 private const val CHANNEL_BADGE_HIDE_DELAY_MS = 2_000L
 private const val CHANNEL_NUMBER_COMMIT_DELAY_MS = 1_000L
@@ -887,4 +760,5 @@ private const val LIVE_FREQUENT_BUFFER_COUNT = 3
 private const val LIVE_CUMULATIVE_BUFFER_THRESHOLD_MS = 12_000L
 private const val LIVE_PROGRESS_SAMPLE_INTERVAL_MS = 1_000L
 private const val MOBILE_PORTRAIT_CHANNEL_PANEL_HEIGHT_FRACTION = 0.62f
+private const val TV_CHANNEL_PANEL_WIDTH_FRACTION = 0.367f
 private const val MOBILE_LANDSCAPE_CHANNEL_PANEL_WIDTH_FRACTION = 0.44f

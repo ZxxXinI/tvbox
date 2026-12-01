@@ -1,5 +1,15 @@
 ﻿# AI 找片 - 2026-06-26
 
+## 2026-12-01 11:40 - 菜单键打开 AI 扫码输入
+
+- `AiRecommendScreen.kt` 给「手机扫码输入」加上绿色小号的「· 菜单键」，沿用搜索页的按钮样式。
+- `MainActivity.kt` 和 `SearchMenuShortcut.kt` 让可输入的 AI 推荐页复用菜单键。按下和松开须在同一输入页面，保留播放器的菜单键用途。`SearchMenuShortcutTest.kt` 覆盖 AI 页面和跨页松键。 [返回主日志](README.md)
+
+## 2026-12-01 11:17 - AI 推荐支持手机扫码输入
+
+- `AiRecommendScreen.kt` 在找片需求框左侧增加扫码入口。已完成大模型配置后，可以用手机填入找片需求，由电视提交到当前配置的模型。
+- `PhoneSearchServer.kt` 和 `TvBoxViewModel.kt` 复用已有扫码会话的校验与回收流程，手机页面和电视提示按 AI 推荐场景显示。 [返回主日志](README.md)
+
 ## 2026-11-28 08:41 - AI 推荐增加配置引导
 
 - `AiRecommendScreen.kt` 在设置读取结束后检查当前服务商。配置不完整时显示「请先配置大模型」，默认聚焦「去配置」。

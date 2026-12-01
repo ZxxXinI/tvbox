@@ -1,5 +1,18 @@
 ﻿# 手机扫码输入搜索
 
+## 2026-12-01 11:17 - 搜索与 AI 推荐输入栏
+
+- `SearchScreen.kt` 和 `AiRecommendScreen.kt` 使用 `PhoneSearchDialog.kt` 中的共用输入栏。扫码入口在文本框左侧，搜索的「菜单键」使用绿色小字。窄屏将提交、刷新和返回按钮放到下一行。
+- `PhoneSearchServer.kt` 和 `TvBoxViewModel.kt` 按打开扫码的页面绑定一次性会话，分别处理影片名称与 AI 找片需求，并在对话框关闭或切后台时结束会话。
+- `TvBoxBrowseRecoveryTest.kt` 通过本机回环表单校验手机提交、AI 服务商调用及会话关闭。 [返回主日志](README.md)
+- 167 项单元测试和 Release 编译通过。电视遥控器焦点及两页排版待实机验收。
+
+## 2026-12-01 10:51 - 手机扫码联网提示统一为 WIFI
+
+- `PhoneSearchDialog.kt` 和 `TvBoxApp.kt` 更新搜索、AI、影视接口及电视源扫码弹窗的联网提示。
+- `PhoneFormServer.kt` 和 `TvBoxViewModel.kt` 更新二维码生成失败时显示的联网提示。 [返回主日志](README.md)
+- 确认主应用扫码文案均使用「WIFI」。166 项单元测试和 Release 编译通过。
+
 ## 2026-11-20 10:05 - 扫码配置共用一次性会话
 
 - `app/src/main/java/com/tvbox/app/data/PhoneFormServer.kt` 提供共用的局域网会话。打开表单、提交和重新生成二维码均使用当前会话，5 分钟到期或配置保存后关闭监听。

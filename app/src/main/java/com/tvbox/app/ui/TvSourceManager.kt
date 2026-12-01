@@ -1,8 +1,12 @@
 ﻿package com.tvbox.app.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -40,9 +44,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.tvbox.app.data.LOCAL_TV_SOURCE_PATH_EXAMPLE
+import com.tvbox.app.data.hasDirectTvFileAccess
 import com.tvbox.app.data.readLocalTvPlaylist
 import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.LiveChannel
@@ -51,9 +58,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+enum class TvSourceInputMode { Subscription, LocalFile }
+
 data class TvSourceEditorState(
-    val addressActive: Boolean = false,
+    val inputMode: TvSourceInputMode? = null,
     val address: String = "",
+    val filePath: String = "",
+    val pickerRequested: Boolean = false,
+    val pathPermissionRequired: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val preview: TvSourceImportPreview? = null,
@@ -75,7 +87,8 @@ internal fun TvSourceManager(
     sources: List<CustomTvSource>,
     actions: TvBoxViewModel,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     val onFileSelected: (Uri?) -> Unit = { uri ->
         if (uri != null) {
             actions.previewLocalTvSource {
@@ -94,26 +107,47 @@ internal fun TvSourceManager(
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), onFileSelected)
     val getFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), onFileSelected)
     val chooseFile: () -> Unit = {
-        try {
-            // Some Android TV file providers report M3U as plain text or as a binary file.
-            openFile.launch(arrayOf("*/*"))
-        } catch (_: ActivityNotFoundException) {
-            try {
-                getFile.launch("*/*")
-            } catch (_: ActivityNotFoundException) {
-                actions.reportTvSourceError("当前设备没有系统文件选择器，可以改用手机扫码添加订阅。")
-            } catch (_: SecurityException) {
-                actions.reportTvSourceError("无法打开系统文件选择器，可以改用手机扫码添加订阅。")
+        // Some Android TV file providers report M3U as plain text or as a binary file.
+        val opened = launchTvSystemActivity { openFile.launch(arrayOf("*/*")) } ||
+            launchTvSystemActivity { getFile.launch("*/*") }
+        if (!opened) {
+            actions.reportTvSourceError("无法打开系统文件选择器，可以手填文件路径或扫码填写。")
+        }
+    }
+    LaunchedEffect(editor.pickerRequested) {
+        if (editor.pickerRequested) {
+            actions.onTvLocalPickerOpened()
+            chooseFile()
+        }
+    }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) actions.previewTvLocalFilePath()
+    }
+    val fileAccessSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (hasDirectTvFileAccess(context)) actions.previewTvLocalFilePath()
+    }
+    val requestFileAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appAccess = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.fromParts("package", context.packageName, null),
+            )
+            val opened = launchTvSystemActivity { fileAccessSettings.launch(appAccess) } ||
+                launchTvSystemActivity {
+                    fileAccessSettings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            if (!opened) {
+                actions.reportTvSourceError("无法打开授权页面，请在电视系统设置中为 TVBox 开启文件访问权限。")
             }
-        } catch (_: SecurityException) {
-            actions.reportTvSourceError("无法打开系统文件选择器，可以改用手机扫码添加订阅。")
+        } else if (!launchTvSystemActivity { storagePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE) }) {
+            actions.reportTvSourceError("请在电视系统设置中为 TVBox 开启存储读取权限。")
         }
     }
     val addFocus = remember { FocusRequester() }
     val scanFocus = remember { FocusRequester() }
-    LaunchedEffect(editor.addressActive, editor.preview != null, editor.qrVisible, editor.loading) {
-        if (editor.preview == null && !editor.qrVisible && !editor.loading) {
-            (if (editor.addressActive) scanFocus else addFocus).requestPlayerControlFocus()
+    LaunchedEffect(editor.inputMode, editor.preview != null, editor.qrVisible, editor.loading, editor.pickerRequested) {
+        if (editor.preview == null && !editor.qrVisible && !editor.loading && !editor.pickerRequested) {
+            (if (editor.inputMode == null) addFocus else scanFocus).requestPlayerControlFocus()
         }
     }
     var deleteSource by remember { mutableStateOf<CustomTvSource?>(null) }
@@ -132,9 +166,11 @@ internal fun TvSourceManager(
         )
     }
     if (editor.qrVisible) {
+        val localFile = editor.inputMode == TvSourceInputMode.LocalFile
         PhoneConfigDialog(
-            title = "手机扫码添加电视源",
-            instructions = "在手机上填写 M3U 频道列表地址，再回到电视选择分组。",
+            title = if (localFile) "手机扫码填写文件路径" else "手机扫码添加电视源",
+            instructions = if (localFile) "在手机上填写电视上的文件路径，再回到电视查看读取结果。"
+                else "在手机上填写 M3U 频道列表地址，再回到电视选择分组。",
             url = editor.qrUrl,
             savedMessage = null,
             error = editor.qrError,
@@ -158,28 +194,29 @@ internal fun TvSourceManager(
                 SettingsActionButton("返回", actions::backTvSourceEditor)
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val sideBySide = maxWidth >= 680.dp && editor.addressActive
+                val sideBySide = maxWidth >= 680.dp && editor.inputMode != null
                 val scroll = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                val form: @Composable (Modifier) -> Unit = { modifier ->
+                    when (editor.inputMode) {
+                        TvSourceInputMode.Subscription -> TvSubscriptionForm(editor, scanFocus, actions, modifier)
+                        TvSourceInputMode.LocalFile ->
+                            TvLocalFileForm(editor, scanFocus, actions, chooseFile, requestFileAccess, modifier)
+                        null -> Unit
+                    }
+                }
                 val list: @Composable (Modifier) -> Unit = { modifier ->
                     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SettingsGroup("添加电视源") {
                             SettingsRow(
                                 "导入本地文件", ".m3u / .m3u8", enabled = !editor.loading,
                                 modifier = Modifier.focusRequester(addFocus),
-                                onClick = chooseFile,
+                                onClick = actions::openTvLocalImport,
                             )
                             SettingsDivider()
                             SettingsRow(
                                 "添加订阅地址", "HTTP / HTTPS", enabled = !editor.loading,
                                 onClick = actions::openTvSubscription,
                             )
-                        }
-                        if (!editor.addressActive) {
-                            if (editor.loading) {
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text("正在读取频道列表…")
-                            }
-                            editor.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         }
                         SettingsGroup("已添加") {
                             if (sources.isEmpty()) {
@@ -202,12 +239,76 @@ internal fun TvSourceManager(
                 if (sideBySide) {
                     Row(scroll, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         list(Modifier.weight(1f))
-                        TvSubscriptionForm(editor, scanFocus, actions, Modifier.weight(1.2f))
+                        form(Modifier.weight(1.2f))
                     }
                 } else {
                     Column(scroll, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        if (editor.addressActive) TvSubscriptionForm(editor, scanFocus, actions)
+                        form(Modifier.fillMaxWidth())
                         list(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun launchTvSystemActivity(launch: () -> Unit): Boolean = try {
+    launch()
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvLocalFileForm(
+    editor: TvSourceEditorState,
+    scanFocus: FocusRequester,
+    actions: TvBoxViewModel,
+    chooseFile: () -> Unit,
+    requestFileAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsGroup("导入本地文件") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("从电视存储或 U 盘选择 .m3u / .m3u8 文件。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SettingsActionButton("选择文件", chooseFile, enabled = !editor.loading, selected = true)
+            }
+        }
+        SettingsGroup("输入文件路径") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("选不到文件时，可手填路径或用手机扫码填写。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = editor.filePath,
+                    onValueChange = actions::updateTvLocalFilePath,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !editor.loading,
+                    singleLine = true,
+                    label = { Text("电视上的文件路径") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { actions.previewTvLocalFilePath() }),
+                )
+                Text("路径示例", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(LOCAL_TV_SOURCE_PATH_EXAMPLE, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                if (editor.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("正在读取频道列表…")
+                }
+                editor.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsActionButton(
+                        "手机扫码填写", actions::openTvSourceQr,
+                        enabled = !editor.loading, modifier = Modifier.focusRequester(scanFocus),
+                    )
+                    SettingsActionButton(
+                        "读取文件", actions::previewTvLocalFilePath,
+                        enabled = !editor.loading && editor.filePath.isNotBlank(),
+                    )
+                    if (editor.pathPermissionRequired) {
+                        SettingsActionButton("授权读取文件", requestFileAccess)
                     }
                 }
             }
