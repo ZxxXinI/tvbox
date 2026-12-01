@@ -2,7 +2,9 @@
 
 TVBox 是一个面向 Android TV / 电视盒子的影视播放应用，使用 Kotlin、Jetpack Compose 和 Media3 ExoPlayer 构建。应用重点适配遥控器操作，支持影视分类、搜索、详情、m3u8 播放、观看历史、电视直播和 OTA 更新。
 
-当前源码版本为 `1.4.2`（`versionCode=10402`）。本版本新增首页视频接口测速和一次性选源提示，并修复原接口失效或备用线路晚到时的续播失败。服务端部署方式见 [多平台直播服务部署说明](platform_live_server/DEPLOYMENT.md)。
+> 自 v1.4.4 起，本项目所有版本的代码均由 AI Agent 全权编写。
+
+当前源码版本为 `1.4.4`（`versionCode=10404`）。本版本新增自定义电视源，优化了频道选择、首页筛选和手机扫码输入。服务端部署方式见 [多平台直播服务部署说明](platform_live_server/DEPLOYMENT.md)。
 
 > 请确保使用的影视与直播接口具备合法授权。本项目仅提供客户端能力，不内置或托管影视内容。
 
@@ -90,7 +92,7 @@ TVBox 是一个面向 Android TV / 电视盒子的影视播放应用，使用 Ko
 通过 ADB 覆盖安装可保留本机数据。
 
 ```powershell
-adb install -r TVBox-v1.4.3.apk
+adb install -r TVBox-v1.4.4.apk
 ```
 
 ## OTA 更新机制
