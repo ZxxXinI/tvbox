@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-01 21:06 - v1.4.4 双平台发布与 OTA
+
+- GitHub 与 Gitee 的 `v1.4.4` 标签指向发行源码 `e641b1c`。两个发行版发布已确认的说明、`TVBox-v1.4.4.apk` 和 `update.json`。
+- 在 Gitee 整包下载，在 GitHub 通过公开 HTTP 分段取回 APK 的全部字节，两边的 APK 大小和 SHA-256 均与本地签名包一致。两份公开的 `update.json` 均为 751 字节，SHA-256 为 `395bdcff627e9840edabc9532d9c825cde2c881a935f4316da860c1f4b3010ce`。
+- 将已校验的 `update.json` 提交到两个 `main` 分支。清单版本码为 10404，安装包使用 Gitee 的已校验附件地址。
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.4) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.4.4)
+
 ## 2026-12-01 20:57 - v1.4.4 正式包构建
 
 - `app/build.gradle.kts` 升级到 `1.4.4 / 10404`。 `README.md` 更新版本信息并保留用户确认的 AI Agent 开发声明，`CHANGELOG.md` 收录核准的发布说明。
