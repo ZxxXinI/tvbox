@@ -111,10 +111,32 @@ class DouyinResolverTest(unittest.TestCase):
         self.assertEqual(quality, "原画")
         self.assertEqual([item.url for item in candidates], ["https://high.flv", "https://high.m3u8"])
 
-    def test_node_sign_helper_returns_a_bogus(self):
+    def test_python_sign_helper_returns_a_bogus(self):
+        from douyin_sign import get_a_bogus
+
         resolver = DouyinResolver(timeout_seconds=3)
         signed = resolver._signed_url("https://live.douyin.com/test", {"aid": 6383})
         self.assertIn("a_bogus=", signed)
+
+        rands = iter([0.1234, 0.5678, 0.9012])
+        times = iter([1715000000123, 1715000000456])
+        params = (
+            "aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN"
+            "&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080"
+            "&browser_language=zh-CN&browser_platform=MacIntel&browser_name=Chrome"
+            "&browser_version=124.0.0.0&web_rid=123456789"
+        )
+        ua = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+        )
+        sig = get_a_bogus(params, ua, rand_fn=lambda: next(rands), now_ms=lambda: next(times))
+        self.assertEqual(
+            sig,
+            "E7mhBdugDifihdWk5WoLfY3q64P3Ygcg0trEMD2fTnVWng39HMTa9exo9OJvD6ujLG/"
+            "lIeYjy4hbT3ohrQ2y8qwf9W0L/25gsDSkKl12so0j53inCLf/E0iE5hsAtFH8svr4iKi8ow"
+            "ICSYyhldAJ5kIlO62-zo0/93R=",
+        )
 
 
 class KuaishouResolverTest(unittest.TestCase):

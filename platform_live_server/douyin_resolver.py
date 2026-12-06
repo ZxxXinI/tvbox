@@ -1,24 +1,21 @@
 ﻿"""抖音直播分类、房间和播放地址解析。
 
-抖音网页接口需要 a_bogus 签名。签名算法位于同目录的
-``douyin_sign.js``，本模块通过 Node.js 标准输入输出调用它，服务端不依赖
-Dart、QuickJS 或移动端运行时。
+抖音网页接口需要 a_bogus 签名，由同目录的纯 Python 模块 ``douyin_sign`` 计算，
+服务端不依赖 Node.js、Dart 或 QuickJS 运行时。
 """
 
 from __future__ import annotations
 
 import json
-import os
 import random
 import re
 import secrets
 import string
-import subprocess
-from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
 import requests
 
+from douyin_sign import get_a_bogus
 from platform_common import (
     LiveCategory,
     LiveParentCategory,
@@ -45,7 +42,6 @@ DEFAULT_COOKIE = (
     "280d802d6d478e3e78d0c807f7c487e7ffec0ae4e5fdd6a0fe74c3c6af149511"
 )
 API_BASE = "https://live.douyin.com"
-SIGN_HELPER = Path(__file__).with_name("douyin_sign.js")
 
 
 class DouyinResolver:
@@ -57,7 +53,6 @@ class DouyinResolver:
         self.timeout_seconds = timeout_seconds
         self.session = requests.Session()
         self.cookie = cookie.strip() or DEFAULT_COOKIE
-        self.node = os.environ.get("TVBOX_PLATFORM_LIVE_NODE", "node").strip() or "node"
 
     def _headers(self, *, referer: str = REFERER) -> dict[str, str]:
         return {
@@ -295,26 +290,9 @@ class DouyinResolver:
         query = urlencode([(key, str(value)) for key, value in params.items()])
         token = self._random_token(107)
         signed_query = f"{query}&msToken={quote(token, safe='')}"
-        try:
-            result = subprocess.run(
-                [self.node, str(SIGN_HELPER)],
-                input=json.dumps({"params": signed_query, "userAgent": USER_AGENT}) + "\n",
-                text=True,
-                capture_output=True,
-                timeout=max(5, self.timeout_seconds),
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise PlatformResolverError(f"抖音签名助手启动失败：{error}") from error
-        if result.returncode != 0:
-            raise PlatformResolverError("抖音签名助手执行失败")
-        try:
-            response = json.loads(result.stdout.strip().splitlines()[-1])
-        except (json.JSONDecodeError, IndexError) as error:
-            raise PlatformResolverError("抖音签名助手返回格式异常") from error
-        signature = text(response.get("a_bogus"))
+        signature = get_a_bogus(signed_query, USER_AGENT)
         if not signature:
-            raise PlatformResolverError(f"抖音签名失败：{text(response.get('error'), '未知错误')}")
+            raise PlatformResolverError("抖音签名失败：a_bogus 为空")
         return f"{base_url}?{signed_query}&a_bogus={quote(signature, safe='')}"
 
     def _extract_play_candidates(self, room: dict) -> tuple[list[LiveStreamCandidate], str]:
