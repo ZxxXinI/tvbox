@@ -206,6 +206,8 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         SettingsDivider()
                         SettingsSwitchRow("自动换线", settings.playbackAgentAutoSwitchEnabled, actions::updatePlaybackAgentAutoSwitch)
                         SettingsDivider()
+                        SettingsSwitchRow("去广告（实验）", settings.experimentalAdSkipEnabled, actions::updateExperimentalAdSkip)
+                        SettingsDivider()
                         SettingsRow("线路质量统计", "查看") { editor = SettingsEditor.Statistics }
                     }
                     SettingsGroup("关于") {

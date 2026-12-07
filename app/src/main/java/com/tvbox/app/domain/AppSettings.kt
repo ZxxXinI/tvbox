@@ -13,6 +13,7 @@ data class AppSettings(
     val customAiConfig: CustomAiConfig? = null,
     val checkUpdatesOnStartup: Boolean = true,
     val playbackAgentAutoSwitchEnabled: Boolean = true,
+    val experimentalAdSkipEnabled: Boolean = true,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
     val deviceMode: DeviceMode = DeviceMode.Television,
     val defaultIntroSkipSeconds: Int = 0,
