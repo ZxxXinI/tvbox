@@ -19,6 +19,7 @@ data class AppSettings(
     val defaultIntroSkipSeconds: Int = 0,
     val introSkipOverrides: Map<String, Int> = emptyMap(),
     val tvSources: TvSourceSettings = TvSourceSettings(),
+    val playbackBufferSettings: PlaybackBufferSettings = PlaybackBufferSettings(),
 )
 
 @Serializable

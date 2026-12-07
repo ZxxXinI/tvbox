@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -61,6 +62,7 @@ import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.PlaybackAttemptTracker
 import com.tvbox.app.domain.PlaybackBufferDecision
 import com.tvbox.app.domain.PlaybackBufferMonitor
+import com.tvbox.app.domain.PlaybackBufferSettings
 import com.tvbox.app.domain.PlaybackIssueType
 import com.tvbox.app.domain.PlaybackIssueNotice
 import com.tvbox.app.domain.PlaybackResumeAnchor
@@ -187,7 +189,8 @@ fun PlayerScreen(
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
     var seekGesturePromptNonce by remember { mutableIntStateOf(0) }
     var playbackNotice by remember { mutableStateOf<String?>(null) }
-    val bufferMonitor = remember { PlaybackBufferMonitor() }
+    val bufferSettings = remember { state.appSettings.playbackBufferSettings }
+    val bufferMonitor = remember { PlaybackBufferMonitor.forVod(bufferSettings) }
     val attemptTracker = remember { PlaybackAttemptTracker() }
     var bufferingPlaybackKey by remember { mutableStateOf<String?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
@@ -206,7 +209,7 @@ fun PlayerScreen(
             if (!session.canPlay || !isCurrentPlayback() || player.playbackState != Player.STATE_READY) continue
             val target = introPolicy.target(player.currentPosition, player.duration, player.isCurrentMediaItemSeekable)
                 ?: continue
-            bufferMonitor.onSeekStarted(System.currentTimeMillis())
+            bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
             player.seekTo(target)
             resumeAnchor.update(target)
             saveCurrentProgress(target, player.duration)
@@ -225,7 +228,7 @@ fun PlayerScreen(
             val detector = playbackSources.getOrNull(player.currentMediaItemIndex)?.detector ?: continue
             val position = player.currentPosition
             val duration = player.duration
-            val target = detector.skipTarget(position, duration, android.os.SystemClock.elapsedRealtime())
+            val target = detector.skipTarget(position, duration, SystemClock.elapsedRealtime())
             if (target != null) {
                 player.seekTo(target)
                 android.util.Log.i("TVBoxMidroll", "skip fromMs=$position toMs=$target")
@@ -281,16 +284,24 @@ fun PlayerScreen(
         }
     }
 
-    val handleBufferDecision = { decision: PlaybackBufferDecision? ->
-        if (decision != null) {
-            val messages = decision.toPlaybackIssueMessages()
-            handlePlaybackIssue(
-                PlaybackIssueType.SlowBuffer,
-                messages.switchPrefix,
-                messages.finalPrefix,
-                messages.message,
-            )
+    val handleBufferDecision = buffer@{ decision: PlaybackBufferDecision? ->
+        val messages = decision?.toPlaybackIssueMessages(bufferSettings) ?: return@buffer
+        handlePlaybackIssue(
+            PlaybackIssueType.SlowBuffer,
+            messages.switchPrefix,
+            messages.finalPrefix,
+            messages.message,
+        )
+    }
+
+    fun observeBuffering(playWhenReady: Boolean) {
+        val decision = bufferMonitor.onBuffering(playWhenReady, SystemClock.elapsedRealtime())
+        val playbackKey = actions.state.value.currentPlaybackKey()
+        if (playWhenReady && decision == null && playbackKey != null && bufferingPlaybackKey != playbackKey) {
+            bufferingPlaybackKey = playbackKey
+            bufferingCheckNonce++
         }
+        handleBufferDecision(decision)
     }
 
     DisposableEffect(player) {
@@ -312,6 +323,8 @@ fun PlayerScreen(
                 if (!playWhenReady) {
                     bufferMonitor.onPaused()
                     bufferingPlaybackKey = null
+                } else if (player.playbackState == Player.STATE_BUFFERING) {
+                    observeBuffering(playWhenReady = true)
                 }
             }
 
@@ -326,7 +339,7 @@ fun PlayerScreen(
                         player.currentMediaItem?.mediaId) return
                     introPolicy.cancel()
                     resumeAnchor.update(newPosition.positionMs)
-                    bufferMonitor.onSeekStarted(System.currentTimeMillis())
+                    bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
                     bufferingPlaybackKey = null
                 }
             }
@@ -374,18 +387,7 @@ fun PlayerScreen(
                 if (!isCurrentPlayback() || player.playbackState != playbackState) return
                 val currentState = actions.state.value
                 when (playbackState) {
-                    Player.STATE_BUFFERING -> {
-                        val decision = bufferMonitor.onBuffering(
-                            playWhenReady = player.playWhenReady,
-                            nowMs = System.currentTimeMillis(),
-                        )
-                        val playbackKey = currentState.currentPlaybackKey()
-                        if (player.playWhenReady && playbackKey != null && bufferingPlaybackKey != playbackKey) {
-                            bufferingPlaybackKey = playbackKey
-                            bufferingCheckNonce++
-                        }
-                        handleBufferDecision(decision)
-                    }
+                    Player.STATE_BUFFERING -> observeBuffering(player.playWhenReady)
                     Player.STATE_READY -> {
                         bufferingPlaybackKey = null
                         resumeAnchor.update(player.currentPosition)
@@ -397,7 +399,7 @@ fun PlayerScreen(
                         failedSourceIndexes = emptySet()
                         val result = bufferMonitor.onReady(
                             playWhenReady = player.playWhenReady,
-                            nowMs = System.currentTimeMillis(),
+                            nowMs = SystemClock.elapsedRealtime(),
                         )
                         if (
                             result.shouldRecordPlaybackSuccess &&
@@ -485,18 +487,13 @@ fun PlayerScreen(
 
     LaunchedEffect(bufferingCheckNonce, bufferingPlaybackKey) {
         val watchedPlaybackKey = bufferingPlaybackKey ?: return@LaunchedEffect
-        delay(PlaybackBufferMonitor.DEFAULT_CONTINUOUS_BUFFER_THRESHOLD_MS)
-        if (
-            bufferingPlaybackKey == watchedPlaybackKey &&
-            actions.state.value.currentPlaybackKey() == watchedPlaybackKey && isCurrentPlayback() &&
-            player.playbackState == Player.STATE_BUFFERING
-        ) {
-            val decision = bufferMonitor.onBuffering(
-                playWhenReady = player.playWhenReady,
-                nowMs = System.currentTimeMillis(),
-            )
-            handleBufferDecision(decision)
-        }
+        val remainingMs = bufferMonitor.remainingBufferTimeMs(SystemClock.elapsedRealtime()) ?: return@LaunchedEffect
+        delay(remainingMs.coerceAtLeast(1L))
+        if (bufferingPlaybackKey != watchedPlaybackKey ||
+            actions.state.value.currentPlaybackKey() != watchedPlaybackKey || !isCurrentPlayback() ||
+            player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady
+        ) return@LaunchedEffect
+        handleBufferDecision(bufferMonitor.onBuffering(playWhenReady = true, nowMs = SystemClock.elapsedRealtime()))
     }
 
     LaunchedEffect(player) {
@@ -578,7 +575,7 @@ fun PlayerScreen(
     val seekByGesture = { deltaMs: Long, label: String ->
         cancelLongPressSpeed()
         cancelPendingSingleTap()
-        bufferMonitor.onSeekStarted(System.currentTimeMillis())
+        bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
         val targetPosition = player.seekByOffset(deltaMs)
         seekGesturePrompt = "$label  ${formatPlaybackPosition(targetPosition)}"
         seekGesturePromptNonce++
@@ -588,7 +585,7 @@ fun PlayerScreen(
         )
     }
     val seekByRemote = { deltaMs: Long ->
-        bufferMonitor.onSeekStarted(System.currentTimeMillis())
+        bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
         val targetPosition = player.seekByOffset(deltaMs)
         val action = if (deltaMs < 0L) "快退 10 秒" else "快进 10 秒"
         val durationMs = player.duration.takeIf { it > 0L }
@@ -845,7 +842,7 @@ fun PlayerScreen(
                                 }
                                 if (touchGesture.seeking) {
                                     touchGesture.seeking = false
-                                    bufferMonitor.onSeekStarted(System.currentTimeMillis())
+                                    bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
                                     player.seekTo(touchGesture.seekTargetMs)
                                     seekGesturePromptNonce++
                                     saveCurrentProgress(
@@ -931,7 +928,7 @@ fun PlayerScreen(
                 onCycleSpeed = { cyclePlaybackSpeed(); controlsInteraction++ },
                 onVideoScale = { mode -> actions.updateVideoScaleMode(mode); controlsInteraction++ },
                 onSeek = { position ->
-                    bufferMonitor.onSeekStarted(System.currentTimeMillis())
+                    bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
                     player.seekTo(position)
                     saveCurrentProgress(position, uiDuration)
                 },
@@ -1011,26 +1008,13 @@ internal fun TvBoxUiState.currentPlaybackKey(): String? {
     return listOf(movie.apiLineId, movie.id, playerSourceIndex, playerEpisodeIndex, episode.url).joinToString("|")
 }
 
-private fun PlaybackBufferDecision.toPlaybackIssueMessages(): PlaybackIssueMessages {
-    return when (reason) {
-        SlowBufferReason.StartupTooLong,
-        SlowBufferReason.ContinuousBufferTooLong,
-        -> PlaybackIssueMessages(
-            switchPrefix = "播放管家：当前线路缓冲超过 5 秒",
-            finalPrefix = "当前线路缓冲超过 5 秒，播放管家已尝试所有可用线路",
-            message = "当前线路缓冲超过 5 秒",
-        )
-        SlowBufferReason.FrequentBuffering -> PlaybackIssueMessages(
-            switchPrefix = "播放管家：当前线路频繁卡顿",
-            finalPrefix = "当前线路频繁卡顿，播放管家已尝试所有可用线路",
-            message = "当前线路频繁卡顿",
-        )
-        SlowBufferReason.CumulativeBufferTooLong -> PlaybackIssueMessages(
-            switchPrefix = "播放管家：当前线路累计缓冲过久",
-            finalPrefix = "当前线路累计缓冲过久，播放管家已尝试所有可用线路",
-            message = "当前线路累计缓冲过久",
-        )
+private fun PlaybackBufferDecision.toPlaybackIssueMessages(settings: PlaybackBufferSettings): PlaybackIssueMessages? {
+    val message = when (reason) {
+        SlowBufferReason.StartupTooLong -> "当前线路加载 ${settings.startupSeconds} 秒后仍在缓冲"
+        SlowBufferReason.ContinuousBufferTooLong -> "当前线路单次缓冲已达 ${settings.continuousSeconds} 秒"
+        else -> return null
     }
+    return PlaybackIssueMessages("播放管家：$message", "播放管家已尝试所有可用线路", message)
 }
 
 private fun formatPlaybackPosition(positionMs: Long): String {

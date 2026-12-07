@@ -37,6 +37,7 @@ import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PagedDoubanHotMovies
 import com.tvbox.app.domain.PagedMovies
+import com.tvbox.app.domain.PlaybackBufferSettings
 import com.tvbox.app.domain.PlayEpisode
 import com.tvbox.app.domain.PlaySource
 import com.tvbox.app.domain.PlatformLiveCategory
@@ -797,6 +798,25 @@ class TvBoxBrowseRecoveryTest {
         withViewModel(settings = settings) { vm ->
             val current = vm.await { it.homeItemCount > 0 }
             assertFalse(current.appSettings.experimentalAdSkipEnabled)
+        }
+    }
+
+    @Test
+    fun customVodBufferTimesPersistSeparatelyFromAutoSwitch() = runBlocking {
+        val settings = Settings(AppSettings(homeSourcePromptHandled = true, playbackAgentAutoSwitchEnabled = false))
+        val custom = PlaybackBufferSettings(startupSeconds = 12, continuousSeconds = 20)
+        withViewModel(settings = settings) { vm ->
+            val current = vm.await { it.homeItemCount > 0 }
+            assertEquals(PlaybackBufferSettings(10, 15), current.appSettings.playbackBufferSettings)
+            vm.updatePlaybackBufferSettings(custom)
+            withTimeout(2_000) { settings.saved.await() }
+            assertEquals(custom, vm.state.value.appSettings.playbackBufferSettings)
+            assertEquals(custom, settings.value.playbackBufferSettings)
+            assertFalse(settings.value.playbackAgentAutoSwitchEnabled)
+        }
+        withViewModel(settings = settings) { vm ->
+            val current = vm.await { it.homeItemCount > 0 }
+            assertEquals(custom, current.appSettings.playbackBufferSettings)
         }
     }
 

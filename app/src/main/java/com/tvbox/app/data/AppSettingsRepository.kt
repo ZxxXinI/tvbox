@@ -7,6 +7,7 @@ import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.CustomAiConfig
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.PlaybackBufferSettings
 import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.TvTheme
@@ -58,6 +59,10 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
             tvSources = runCatching {
                 json.decodeFromString<TvSourceSettings>(prefs.getString(KEY_TV_SOURCES, "{}").orEmpty())
             }.getOrDefault(TvSourceSettings()),
+            playbackBufferSettings = runCatching {
+                json.decodeFromString<PlaybackBufferSettings>(prefs.getString(KEY_PLAYBACK_BUFFER_SETTINGS, "{}").orEmpty())
+                    .normalized()
+            }.getOrDefault(PlaybackBufferSettings()),
         )
     }
 
@@ -75,6 +80,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
             .remove(KEY_AI_API_KEY)
             .putBoolean(KEY_CHECK_UPDATES_ON_STARTUP, settings.checkUpdatesOnStartup)
             .putBoolean(KEY_PLAYBACK_AGENT_AUTO_SWITCH, settings.playbackAgentAutoSwitchEnabled)
+            .putString(KEY_PLAYBACK_BUFFER_SETTINGS, json.encodeToString(settings.playbackBufferSettings.normalized()))
             .putBoolean(KEY_EXPERIMENTAL_AD_SKIP, settings.experimentalAdSkipEnabled)
             .putString(KEY_VIDEO_SCALE_MODE, settings.videoScaleMode.storageKey)
             .putString(KEY_DEVICE_MODE, settings.deviceMode.storageKey)
@@ -118,6 +124,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
         const val KEY_CUSTOM_AI_CONFIG = "custom_ai_config"
         const val KEY_CHECK_UPDATES_ON_STARTUP = "check_updates_on_startup"
         const val KEY_PLAYBACK_AGENT_AUTO_SWITCH = "playback_agent_auto_switch"
+        const val KEY_PLAYBACK_BUFFER_SETTINGS = "playback_buffer_settings"
         const val KEY_EXPERIMENTAL_AD_SKIP = "experimental_ad_skip"
         const val KEY_VIDEO_SCALE_MODE = "video_scale_mode"
         const val KEY_DEVICE_MODE = "device_mode"

@@ -60,6 +60,7 @@ import com.tvbox.app.domain.LiveChannelCatalog
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PlaybackAgent
 import com.tvbox.app.domain.PlaybackAgentDecision
+import com.tvbox.app.domain.PlaybackBufferSettings
 import com.tvbox.app.domain.PlaybackHealthSnapshot
 import com.tvbox.app.domain.PlaybackIssueType
 import com.tvbox.app.domain.PlatformLiveCategory
@@ -1152,6 +1153,12 @@ class TvBoxViewModel(
 
     fun updatePlaybackAgentAutoSwitch(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(playbackAgentAutoSwitchEnabled = enabled)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
+    fun updatePlaybackBufferSettings(bufferSettings: PlaybackBufferSettings) {
+        val settings = _state.value.appSettings.copy(playbackBufferSettings = bufferSettings.normalized())
         saveSettings(settings)
         _state.update { it.copy(appSettings = settings) }
     }

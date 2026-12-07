@@ -44,7 +44,7 @@ import com.tvbox.app.ui.components.PageSurface
 private const val OPEN_SOURCE_PROJECT_URL = "https://github.com/ZxxXinI/tvbox"
 
 private enum class SettingsEditor {
-    Device, Theme, Font, Intro, Statistics, ClearStatistics, Provider,
+    Device, Theme, Font, Intro, PlaybackBuffer, Statistics, ClearStatistics, Provider,
 }
 
 @Composable
@@ -131,6 +131,11 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             onDismiss = dismiss,
             onSave = actions::updateDefaultIntroSkipSeconds,
         )
+        SettingsEditor.PlaybackBuffer -> PlaybackBufferSettingsDialog(
+            current = settings.playbackBufferSettings,
+            onDismiss = dismiss,
+            onSave = actions::updatePlaybackBufferSettings,
+        )
         SettingsEditor.Provider -> SettingsChoices(
             "服务商", AiProviders.all, provider, { it.name }, dismiss,
             onSelect = { actions.updateAiProvider(it.id) },
@@ -205,6 +210,11 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         SettingsRow("默认跳过片头", introSkipLabel(settings.defaultIntroSkipSeconds)) { editor = SettingsEditor.Intro }
                         SettingsDivider()
                         SettingsSwitchRow("自动换线", settings.playbackAgentAutoSwitchEnabled, actions::updatePlaybackAgentAutoSwitch)
+                        SettingsDivider()
+                        val buffer = settings.playbackBufferSettings
+                        SettingsRow("点播换线等待", "${buffer.startupSeconds} / ${buffer.continuousSeconds} 秒") {
+                            editor = SettingsEditor.PlaybackBuffer
+                        }
                         SettingsDivider()
                         SettingsSwitchRow("去广告（实验）", settings.experimentalAdSkipEnabled, actions::updateExperimentalAdSkip)
                         SettingsDivider()

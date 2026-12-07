@@ -1,5 +1,26 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-07 12:13 - 简化点播换线等待
+
+- `PlaybackBufferSettingsDialog.kt` 和 `SettingsScreen.kt` 移除累计缓冲设置。保留首次加载与单次缓冲的调整、保存和恢复默认，并补充启动、重新计时及播放报错的说明。
+- `PlaybackBufferSettings.kt` 移除累计时长字段。应用设置读取会忽略旧字段，保留用户保存的首次加载和单次缓冲时长，默认分别为 10 秒和 15 秒。
+- `PlaybackBufferMonitor.kt` 与 `PlayerScreen.kt` 取消点播的累计缓冲判定。一次缓冲结束后，下一次从头计时。播放明确失败时沿用原换线流程。
+- 194 项单元测试通过，覆盖旧设置读取及历史缓冲超过 50 秒依然按当前单次时长处理。Release 构建、签名和 16 KB 对齐校验通过。测试包为 `TVBox-v1.4.5-playback-switch-test-release.apk`。 [主日志](README.md)
+
+## 2026-12-07 11:56 - 点播换线等待可在设置中调整
+
+- 点播默认首次加载 10 秒、播中单次缓冲 15 秒、近 60 秒累计缓冲 50 秒。累计时忽略不超过 3 秒的缓冲，达到累计阈值后也需当前这次缓冲超过 3 秒才换线。明确播放错误仍按原规则处理。
+- `PlaybackBufferSettings.kt`、`PlaybackBufferMonitor.kt` 与 `PlayerScreen.kt` 为点播应用独立阈值，对滚动窗口内每次缓冲的有效时长重新计时，消除短缓冲次数导致的即时换线。
+- `SettingsScreen.kt` 和 `PlaybackBufferSettingsDialog.kt` 在「播放」分组提供逐秒调整、恢复默认和保存。应用设置仓库在本机保存三项时长，已有安装读取缺省值时使用新默认。
+- 195 项单元测试及 Release 构建通过。核验签名与 APK 对齐，生成 `TVBox-v1.4.5-buffer-settings-test-release.apk`。 [主日志](README.md)
+
+## 2026-12-07 11:34 - 点播等待 10 秒及新增播放倍速
+
+- `PlaybackBufferMonitor.kt` 为首播提供独立缓冲阈值。`PlayerScreen.kt` 以单调时钟计算每条点播线路的 10 秒等待，到达阈值时只有播放器仍处于当前线路的缓冲状态才交给原自动换线流程。暂停清除计时，继续缓冲时重新计时。播中卡顿及明确播放错误沿用原有处理。
+- `PlaybackSpeed.kt` 将 2.50x 和 3.00x 加入底部倍速按钮与遥控器菜单键共用的循环，在 2.0x 后依次切换。
+- 190 项单元测试通过，覆盖 10 秒边界、恢复、暂停、换线后重新计时及倍速循环。签名 Release 测试包 `TVBox-v1.4.5-startup-speed-test-release.apk` 已核对证书和 16 KB 对齐。
+- 用户已撤下 GitHub 的 v1.4.5 发行版，Gitee 发布流程停在创建前。应用内 OTA 仍为 v1.4.4。 [主日志](README.md)
+
 ## 2026-11-27 11:16 - 首页数据源测速与继续观看
 
 - 现象为原接口查不到影片时立即失败，或者原地址先报错时无法接上随后找到的备用线路。

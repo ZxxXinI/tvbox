@@ -22,8 +22,9 @@ class PlaybackBufferMonitor(
     private val continuousBufferThresholdMs: Long = DEFAULT_CONTINUOUS_BUFFER_THRESHOLD_MS,
     private val seekGraceMs: Long = DEFAULT_SEEK_GRACE_MS,
     private val frequentBufferWindowMs: Long = DEFAULT_FREQUENT_BUFFER_WINDOW_MS,
-    private val frequentBufferCount: Int = DEFAULT_FREQUENT_BUFFER_COUNT,
-    private val cumulativeBufferThresholdMs: Long = DEFAULT_CUMULATIVE_BUFFER_THRESHOLD_MS,
+    private val frequentBufferCount: Int? = DEFAULT_FREQUENT_BUFFER_COUNT,
+    private val cumulativeBufferThresholdMs: Long? = DEFAULT_CUMULATIVE_BUFFER_THRESHOLD_MS,
+    private val startupBufferThresholdMs: Long = continuousBufferThresholdMs,
 ) {
     private val completedBuffers = ArrayDeque<CompletedBuffer>()
     private var hasReachedReady = false
@@ -33,6 +34,15 @@ class PlaybackBufferMonitor(
     private var currentBufferIssueReported = false
     private var lastSeekAtMs: Long? = null
     private var seekCooling = false
+
+    private val currentBufferThresholdMs: Long
+        get() = if (currentBufferIsStartup) startupBufferThresholdMs else continuousBufferThresholdMs
+
+    fun remainingBufferTimeMs(nowMs: Long): Long? {
+        val startedAtMs = currentBufferStartedAtMs ?: return null
+        if (seekCooling || currentBufferIssueReported) return null
+        return (currentBufferThresholdMs - (nowMs - startedAtMs)).coerceAtLeast(0L)
+    }
 
     fun onMediaChanged() {
         completedBuffers.clear()
@@ -81,12 +91,13 @@ class PlaybackBufferMonitor(
         if (currentBufferIssueReported) return null
         pruneCompletedBuffers(nowMs)
         val reason = when {
-            durationMs >= continuousBufferThresholdMs -> if (currentBufferIsStartup) {
+            durationMs >= currentBufferThresholdMs -> if (currentBufferIsStartup) {
                 SlowBufferReason.StartupTooLong
             } else SlowBufferReason.ContinuousBufferTooLong
-            !currentBufferFromSeek && completedBuffers.size >= frequentBufferCount -> SlowBufferReason.FrequentBuffering
-            !currentBufferFromSeek && completedBuffers.sumOf { it.durationMs } >= cumulativeBufferThresholdMs ->
-                SlowBufferReason.CumulativeBufferTooLong
+            !currentBufferFromSeek && frequentBufferCount != null && completedBuffers.size >= frequentBufferCount ->
+                SlowBufferReason.FrequentBuffering
+            !currentBufferFromSeek && cumulativeBufferThresholdMs != null &&
+                completedBuffers.sumOf { it.durationMs } >= cumulativeBufferThresholdMs -> SlowBufferReason.CumulativeBufferTooLong
             else -> null
         } ?: return null
         currentBufferIssueReported = true
@@ -116,14 +127,9 @@ class PlaybackBufferMonitor(
             return PlaybackBufferReadyResult(shouldRecordPlaybackSuccess = true)
         }
 
-        val durationMs = nowMs - startedAtMs
-        if (wasStartup) {
-            return PlaybackBufferReadyResult(shouldRecordPlaybackSuccess = true)
+        if (!wasStartup && (frequentBufferCount != null || cumulativeBufferThresholdMs != null)) {
+            recordCompletedBuffer(endedAtMs = nowMs, durationMs = (nowMs - startedAtMs).coerceAtLeast(0L))
         }
-
-        recordCompletedBuffer(endedAtMs = nowMs, durationMs = durationMs.coerceAtLeast(0L))
-        // Do not switch a source that has just recovered. Historical penalties are
-        // evaluated only if another buffering interval actually begins.
         return PlaybackBufferReadyResult(shouldRecordPlaybackSuccess = true)
     }
 
@@ -150,6 +156,16 @@ class PlaybackBufferMonitor(
     )
 
     companion object {
+        internal fun forVod(settings: PlaybackBufferSettings): PlaybackBufferMonitor {
+            val thresholds = settings.normalized()
+            return PlaybackBufferMonitor(
+                startupBufferThresholdMs = thresholds.startupSeconds * 1_000L,
+                continuousBufferThresholdMs = thresholds.continuousSeconds * 1_000L,
+                frequentBufferCount = null,
+                cumulativeBufferThresholdMs = null,
+            )
+        }
+
         const val DEFAULT_CONTINUOUS_BUFFER_THRESHOLD_MS = 5_000L
         const val DEFAULT_SEEK_GRACE_MS = 3_000L
         const val DEFAULT_FREQUENT_BUFFER_WINDOW_MS = 60_000L
