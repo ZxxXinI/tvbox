@@ -782,6 +782,25 @@ class TvBoxBrowseRecoveryTest {
     }
 
     @Test
+    fun experimentalAdSkipDefaultsOnAndPersistsSeparatelyFromAutoSwitch() = runBlocking {
+        val settings = Settings(AppSettings(homeSourcePromptHandled = true, playbackAgentAutoSwitchEnabled = false))
+        withViewModel(settings = settings) { vm ->
+            val current = vm.await { it.homeItemCount > 0 }
+            assertTrue(current.appSettings.experimentalAdSkipEnabled)
+            assertFalse(current.appSettings.playbackAgentAutoSwitchEnabled)
+            vm.updateExperimentalAdSkip(false)
+            withTimeout(2_000) { settings.saved.await() }
+            assertFalse(vm.state.value.appSettings.experimentalAdSkipEnabled)
+            assertFalse(settings.value.experimentalAdSkipEnabled)
+            assertFalse(settings.value.playbackAgentAutoSwitchEnabled)
+        }
+        withViewModel(settings = settings) { vm ->
+            val current = vm.await { it.homeItemCount > 0 }
+            assertFalse(current.appSettings.experimentalAdSkipEnabled)
+        }
+    }
+
+    @Test
     fun exitingCancelsBackupLookupWhenAutoSwitchIsDisabled() = runBlocking {
         val stopped = CompletableDeferred<Unit>()
         val repository = Movies().apply {

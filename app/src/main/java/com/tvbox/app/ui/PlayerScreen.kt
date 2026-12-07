@@ -55,6 +55,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.tvbox.app.data.MidrollMediaSourceFactory
 import com.tvbox.app.domain.PlaybackAgentDecision
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.PlaybackAttemptTracker
@@ -68,7 +69,9 @@ import com.tvbox.app.domain.introSkipKey
 import com.tvbox.app.domain.introSkipSeconds
 import com.tvbox.app.domain.SlowBufferReason
 import com.tvbox.app.ui.components.ErrorState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -103,6 +106,15 @@ fun PlayerScreen(
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
             playWhenReady = true
+        }
+    }
+    val adSkipEnabled = state.appSettings.experimentalAdSkipEnabled
+    val mediaSourceFactory = remember(context, adSkipEnabled) { MidrollMediaSourceFactory(context, adSkipEnabled) }
+    val playbackSources = remember(mediaSourceFactory, movie.apiLineId, movie.id, state.playerSourceIndex, source.episodes) {
+        source.episodes.mapIndexed { index, item ->
+            val mediaItem = MediaItem.Builder().setUri(item.url)
+                .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()).build()
+            mediaSourceFactory.create(mediaItem)
         }
     }
     val session = rememberPlaybackSession()
@@ -200,6 +212,29 @@ fun PlayerScreen(
             saveCurrentProgress(target, player.duration)
             seekGesturePrompt = "已跳过片头 ${target / 1_000} 秒"
             seekGesturePromptNonce++
+        }
+    }
+    LaunchedEffect(player, playbackSources, state.currentPlaybackKey()) {
+        if (!adSkipEnabled || playbackSources.none { it.detector != null }) return@LaunchedEffect
+        var probe: Job? = null
+        while (true) {
+            delay(125)
+            if (!session.canPlay || !isCurrentPlayback() || !player.isPlaying || scrubbing ||
+                !player.isCurrentMediaItemSeekable
+            ) continue
+            val detector = playbackSources.getOrNull(player.currentMediaItemIndex)?.detector ?: continue
+            val position = player.currentPosition
+            val duration = player.duration
+            val target = detector.skipTarget(position, duration, android.os.SystemClock.elapsedRealtime())
+            if (target != null) {
+                player.seekTo(target)
+                android.util.Log.i("TVBoxMidroll", "skip fromMs=$position toMs=$target")
+                seekGesturePrompt = "已跳过贴片广告"
+                seekGesturePromptNonce++
+            } else if (probe?.isActive != true) {
+                val candidate = detector.candidateToProbe(position, duration) ?: continue
+                probe = launch { detector.verify(candidate) }
+            }
         }
     }
 
@@ -406,7 +441,7 @@ fun PlayerScreen(
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
     }
 
-    LaunchedEffect(state.playerSourceIndex, source.episodes) {
+    LaunchedEffect(playbackSources) {
         loadedState = state
         readyHistoryMediaId = null
         readyHistoryDurationMs = 0L
@@ -417,11 +452,8 @@ fun PlayerScreen(
         bufferingPlaybackKey = null
         bufferMonitor.onMediaChanged()
         attemptTracker.onPlaybackChanged(state.currentPlaybackKey())
-        player.setMediaItems(
-            source.episodes.mapIndexed { index, item ->
-                MediaItem.Builder().setUri(item.url)
-                    .setMediaId(state.copy(playerEpisodeIndex = index).currentPlaybackKey().orEmpty()).build()
-            },
+        player.setMediaSources(
+            playbackSources.map { it.source },
             state.playerEpisodeIndex,
             state.playerStartPositionMs,
         )

@@ -1156,6 +1156,12 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateExperimentalAdSkip(enabled: Boolean) {
+        val settings = _state.value.appSettings.copy(experimentalAdSkipEnabled = enabled)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updateVideoScaleMode(mode: com.tvbox.app.domain.VideoScaleMode) {
         val settings = _state.value.appSettings.copy(videoScaleMode = mode)
         saveSettings(settings)
