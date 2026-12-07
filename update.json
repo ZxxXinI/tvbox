@@ -1,15 +1,14 @@
 ﻿{
-  "versionCode": 10404,
-  "versionName": "1.4.4",
-  "apkUrl": "https://gitee.com/zhen-xin/tv-box/releases/download/v1.4.4/TVBox-v1.4.4.apk",
-  "apkSha256": "5ecb57df6689039d5d7fa57c412a220f6a4c061612cd71dc67586259ea2e7d4d",
-  "apkSize": 5379323,
+  "versionCode": 10405,
+  "versionName": "1.4.5",
+  "apkUrl": "https://gitee.com/zhen-xin/tv-box/releases/download/v1.4.5/TVBox-v1.4.5.apk",
+  "apkSha256": "a5257ed1ffced8e3e9d50f21e2062793c36766f5aa6b40d67a100a817df80d56",
+  "apkSize": 5412091,
   "force": false,
   "changelog": [
-    "新增自定义电视源，支持在线 M3U 订阅、扫码填写和本地频道列表导入，可关闭默认电视源。",
-    "电视频道面板改为竖排双栏，支持在多个节目源之间切换。",
-    "首页按当前数据源显示可用的类型、板块和年份筛选。",
-    "搜索和 AI 推荐可按遥控器菜单键打开手机扫码输入。",
-    "自 v1.4.4 起，本项目所有版本的代码均由 AI Agent 全权编写。"
+    "新增点播去广告实验功能，尝试跳过部分 HLS 贴片广告，默认开启，可在「设置 → 播放」关闭。",
+    "点播首次加载和单次缓冲换线默认 10 秒、15 秒，可在设置调整。新增 2.50x 和 3.00x 倍速。",
+    "电视源支持 TXT、FongMi JSON 和更多 M3U 写法。GitHub 订阅可能会因网络问题请求超时。",
+    "感谢 QQ 群用户番茄炒蛋提供「去广告」项目示例。"
   ]
 }

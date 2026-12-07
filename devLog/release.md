@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-07 12:26 - v1.4.5 双平台正式发布与 OTA
+
+- 最终发布仍采用 1.4.5（10405）。GitHub 与 Gitee 的 `v1.4.5` 标签均指向最终源码 `96549e3`，旧标签对象保存在本地归档引用。发行说明收录最新点播换线、倍速、电视源兼容与 QQ 群用户番茄炒蛋的致谢。
+- 194 项单元测试、签名 Release 构建、与 v1.4.4 的签名证书比对及 16 KB 对齐校验通过。两边公开下载的 APK 均为 5412091 字节，SHA-256 为 `a5257ed1ffced8e3e9d50f21e2062793c36766f5aa6b40d67a100a817df80d56`。GitHub 使用匿名续传取回完整文件。
+- 两边公开下载的 `update.json` 均为 743 字节，SHA-256 为 `69da4cb1fd72af9dec296b9c9dcf9307e7794a5022bf18d779bea52a671635c9`。将同一份清单同步到两个主分支，应用内 OTA 下载链接使用 Gitee 的已核验附件。
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.5) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.4.5)
+
 ## 2026-12-07 11:24 - v1.4.5 GitHub 发行
 
 - `v1.4.5` 标签在 GitHub 和 Gitee 均指向构建使用的源码 `bd509bf`。188 项单元测试、签名 Release 构建、证书比对和 16 KB 对齐校验通过。
