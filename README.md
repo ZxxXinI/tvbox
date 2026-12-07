@@ -92,7 +92,7 @@ TVBox 是一个面向 Android TV / 电视盒子的影视播放应用，使用 Ko
 通过 ADB 覆盖安装可保留本机数据。
 
 ```powershell
-adb install -r TVBox-v1.4.4.apk
+adb install -r TVBox-v1.4.5.apk
 ```
 
 ## OTA 更新机制

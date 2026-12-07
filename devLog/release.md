@@ -1,5 +1,11 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-07 11:24 - v1.4.5 GitHub 发行
+
+- `v1.4.5` 标签在 GitHub 和 Gitee 均指向构建使用的源码 `bd509bf`。188 项单元测试、签名 Release 构建、证书比对和 16 KB 对齐校验通过。
+- GitHub 发布已审核的版本简介，包含 GitHub 频道列表可能因网络超时的提醒。公开下载的 APK 为 5395707 字节，SHA-256 为 `e4146f3cd68dd5193297c146995618173ea816c4ed8f4601de46e35efc5dab4e`。
+- 公开下载的更新清单为 669 字节，SHA-256 为 `961e1f20f010670e9347124a2fd4da55e60e4e17e9aea8cc2d614c6ddb0cbb48`。两仓库主分支 OTA 待 Gitee 附件核验后更新。 [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.5)
+
 ## 2026-12-07 11:14 - 准备 v1.4.5
 
 - `app/build.gradle.kts` 和 `README.md` 将源码版本同步为 1.4.5（10405）。合并电视源格式兼容与点播「去广告（实验）」开关，准备同签名的本地 Release 包。
