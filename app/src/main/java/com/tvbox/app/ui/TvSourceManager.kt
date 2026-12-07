@@ -96,7 +96,7 @@ internal fun TvSourceManager(
                     runCatching {
                         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-                    }.getOrNull()?.trim()?.take(80)?.takeIf(String::isNotEmpty) ?: "本地 M3U 文件"
+                    }.getOrNull()?.trim()?.take(80)?.takeIf(String::isNotEmpty) ?: "本地频道列表"
                 }
                 name to readLocalTvPlaylist {
                     resolver.openInputStream(uri) ?: throw IOException("无法打开所选文件，请重新选择。")
@@ -170,7 +170,7 @@ internal fun TvSourceManager(
         PhoneConfigDialog(
             title = if (localFile) "手机扫码填写文件路径" else "手机扫码添加电视源",
             instructions = if (localFile) "在手机上填写电视上的文件路径，再回到电视查看读取结果。"
-                else "在手机上填写 M3U 频道列表地址，再回到电视选择分组。",
+                else "在手机上填写频道列表地址，再回到电视选择分组。",
             url = editor.qrUrl,
             savedMessage = null,
             error = editor.qrError,
@@ -208,7 +208,7 @@ internal fun TvSourceManager(
                     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SettingsGroup("添加电视源") {
                             SettingsRow(
-                                "导入本地文件", ".m3u / .m3u8", enabled = !editor.loading,
+                                "导入本地文件", ".m3u / .m3u8 / .txt / .json", enabled = !editor.loading,
                                 modifier = Modifier.focusRequester(addFocus),
                                 onClick = actions::openTvLocalImport,
                             )
@@ -274,7 +274,7 @@ private fun TvLocalFileForm(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsGroup("导入本地文件") {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("从电视存储或 U 盘选择 .m3u / .m3u8 文件。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("从电视存储或 U 盘选择 M3U、TXT 或 FongMi JSON 频道列表。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SettingsActionButton("选择文件", chooseFile, enabled = !editor.loading, selected = true)
             }
         }
@@ -326,7 +326,7 @@ private fun TvSubscriptionForm(
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("添加订阅地址", style = MaterialTheme.typography.titleLarge)
-        Text("请输入用于电视直播的 M3U 频道列表地址。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("请输入 M3U、TXT 或 FongMi JSON 电视频道列表地址。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             value = editor.address,
             onValueChange = actions::updateTvSubscriptionAddress,

@@ -1,5 +1,20 @@
 ﻿# 直播源切换与 result.txt 解析 - 2026-08-01
 
+## 2026-12-05 09:34 - 电视源支持 M3U 扩展、FongMi JSON 与 GB18030
+
+- `LiveParser.kt` 读取 `#EXTGRP`、`#EXTVLCOPT`、`#EXTHTTP` 与地址末尾的 `|请求头`。`Models.kt`、`LiveScreen.kt` 和 `TvBoxViewModel.kt` 按线路保存、切换并应用请求头。同一地址的不同请求配置可分别作为备用线路。
+- `FongMiLivePlaylist.kt` 和 `LiveRepository.kt` 读取频道 Group 数组、内嵌分组及 `lives` 引用的外部列表。外部引用可指向 M3U、TXT 或 JSON 分组清单。在线配置支持相对订阅地址，直接输入本地配置路径时可读取该配置所在目录下的相对文件。通过系统文件选择器导入时，可读取内嵌频道及在线引用。
+- `LiveRepository.kt` 先严格按 UTF-8 解码，失败再尝试 GB18030。`LocalTvSourceFile.kt`、`TvSourcePhoneForm.kt` 与 `TvSourceManager.kt` 更新文件类型及扫码提示。
+- `LiveRepositoryTest.kt` 验证请求头隔离、FongMi 引用与旧编码导入。177 项单元测试均通过，签名 Release 构建、证书比对和 ZIP 对齐校验通过。Media3 HTTP 本地回环验证清单与模拟分片请求携带正确的头，普通线路未复用自定义请求头。真机完整播放未验证。
+- 签名测试包为 `TVBox-v1.4.4-tv-source-formats-test-release.apk`，版本码 10404。 [返回主日志](README.md)
+
+## 2026-12-05 08:33 - 电视 TXT 与在线订阅兼容
+
+- 「添加订阅地址」「导入本地文件」「手机扫码填写」支持 UTF-8 的 M3U 和 TXT 频道列表。在线地址按响应内容识别，GitHub 的文件页面链接会自动转成原始文件地址。
+- 默认源与自定义源共用 TXT 解析。没有分组的频道归到「其他」，保留 `#genre#` 分组，拆分同一行中由 `#` 分隔的多条线路并去重。M3U 支持读取由 `video://` 包装的 HTTP(S) 地址。
+- 使用真实清单验证解析，`iptv.php`、mpimg、`andxzb.txt`、Guovin、`iptv-pub` 和 `tv-live` 分别解析出 112、62、163、610、422 和 100 个频道。mpimg 的链接指向央视频网页，抽查返回 HTML，现有播放器无法直接播放该网页。其余频道的实际播放未逐条验证。
+- 运行 `:app:testDebugUnitTest :app:compileReleaseKotlin`，173 项单元测试通过，Release Kotlin 编译成功。 [返回主日志](README.md)
+
 ## 2026-12-01 20:39 - 撤回电视本机线路检测
 
 - 根据试用反馈撤回本机线路检测，从主工程移出 `LiveLineCheck.kt`、`LiveStreamProbe.kt` 及对应两份测试。恢复 `LiveRepository.kt`、`LiveScreen.kt`、`LiveChannelMenu.kt` 和 `TvBoxViewModel.kt` 到提交 `5adfc01` 的频道双栏与原换线逻辑。 [返回主日志](README.md)

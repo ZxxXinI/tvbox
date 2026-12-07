@@ -2857,7 +2857,7 @@ class TvBoxViewModel(
                 currentCoroutineContext().ensureActive()
                 _state.update { state ->
                     val previousChannel = state.liveChannels.getOrNull(state.liveChannelIndex)
-                    val previousLine = previousChannel?.lines?.getOrNull(state.liveLineIndex)?.url
+                    val previousLine = previousChannel?.lines?.getOrNull(state.liveLineIndex)?.requestKey
                     val sourceId = state.liveSourceId?.takeIf { catalog.channelsFor(it).isNotEmpty() }
                     val channels = catalog.channelsFor(sourceId)
                     val match = if (previousChannel == null) -1 else channels.indexOfFirst { channel ->
@@ -2871,7 +2871,7 @@ class TvBoxViewModel(
                         liveSourceId = sourceId,
                         liveChannelIndex = index,
                         liveLineIndex = if (match >= 0) {
-                            channels[match].lines.indexOfFirst { it.url == previousLine }.coerceAtLeast(0)
+                            channels[match].lines.indexOfFirst { it.requestKey == previousLine }.coerceAtLeast(0)
                         } else 0,
                         liveLoading = false,
                         liveError = null,

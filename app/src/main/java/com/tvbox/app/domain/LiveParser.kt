@@ -1,56 +1,62 @@
 ﻿package com.tvbox.app.domain
 
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
+import java.net.URLDecoder
 
-internal fun parseCustomM3uChannels(raw: String): List<LiveChannel> {
-    val lines = raw.removePrefix("\uFEFF").lineSequence().map(String::trim)
-    val header = lines.firstOrNull(String::isNotEmpty).orEmpty().takeWhile { !it.isWhitespace() }
-    if (!header.equals("#EXTM3U", ignoreCase = true)) {
-        throw IOException("请选择 UTF-8 编码的 M3U 频道列表。")
+internal fun parseCustomTvChannels(raw: String): List<LiveChannel> {
+    val text = raw.removePrefix("\uFEFF")
+    if (text.lineSequence().any { it.trimStart().startsWith("#EXT-X-", ignoreCase = true) }) {
+        throw IOException("这是单个节目或频道的 HLS 播放清单，请提供电视频道列表。")
     }
-    if (lines.any { it.startsWith("#EXT-X-", ignoreCase = true) }) {
-        throw IOException("这是单个节目或频道的 HLS 播放清单，请选择 M3U 频道列表。")
+    val channels = parseLiveChannels(text)
+    if (channels.isEmpty()) {
+        throw IOException("未找到可用频道，请检查 M3U、TXT 或 FongMi JSON 列表中的频道名称和 HTTP(S) 播放地址。")
     }
-    val channels = parseM3uLiveChannels(raw).mapNotNull { channel ->
-        val playable = channel.lines.filter { it.url.toHttpUrlOrNull() != null }
-        channel.copy(lines = playable).takeIf { channel.name.isNotBlank() && playable.isNotEmpty() }
-    }
-    if (channels.isEmpty()) throw IOException("列表中没有可用条目，请检查频道名称和 HTTP(S) 播放地址。")
     return channels
 }
 
 internal fun mergeLiveChannels(catalogs: List<List<LiveChannel>>): List<LiveChannel> {
-    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<String, LiveChannelLine>>()
+    val channels = linkedMapOf<LiveChannelKey, MutableList<LiveChannelLine>>()
     for (catalog in catalogs) {
         for (channel in catalog) {
-            val lines = channels.getOrPut(LiveChannelKey(channel.groupName, channel.name)) { linkedMapOf() }
-            for (line in channel.lines) lines.putIfAbsent(line.url, line)
+            val lines = channels.getOrPut(LiveChannelKey(channel.groupName, channel.name)) { mutableListOf() }
+            lines.addAll(channel.lines)
         }
     }
     return channels.entries.mapIndexed { index, (key, lines) ->
-        LiveChannel(index + 1, key.groupName, key.channelName, lines.values.toList())
+        LiveChannel(index + 1, key.groupName, key.channelName, lines.distinctBy { it.requestKey })
     }
 }
 
 fun parseLiveChannels(raw: String): List<LiveChannel> {
-    if (raw.lineSequence().any { it.trimStart().startsWith("#EXTINF", ignoreCase = true) }) {
-        return parseM3uLiveChannels(raw)
+    val text = raw.removePrefix("\uFEFF").trimStart()
+    if (text.startsWith("<!doctype html", ignoreCase = true) || text.startsWith("<html", ignoreCase = true)) {
+        return emptyList()
     }
+    val header = text.takeWhile { !it.isWhitespace() }
+    val isM3u = header.equals("#EXTM3U", ignoreCase = true) ||
+        text.lineSequence().any { it.trimStart().startsWith("#EXTINF:", ignoreCase = true) }
+    return if (isM3u) parseM3uLiveChannels(text) else parseTxtLiveChannels(text)
+}
 
-    val channels = linkedMapOf<LiveChannelKey, MutableList<LiveChannelLine>>()
-    var currentGroupName: String? = null
+private fun parseTxtLiveChannels(raw: String): List<LiveChannel> {
+    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<String, LiveChannelLine>>()
+    var currentGroupName = "其他"
 
     raw.lineSequence().forEach { rawLine ->
         val line = rawLine.trim()
-        if (line.isBlank()) return@forEach
+        if (line.isBlank() || line.startsWith('#')) return@forEach
 
         val commaIndex = line.indexOf(',')
         if (commaIndex <= 0 || commaIndex == line.lastIndex) return@forEach
 
         val name = cleanHtml(line.substring(0, commaIndex))
             .trim()
-            .replace(Regex("^\\d+(?=CCTV-)"), "")
+            .replace(cctvNumberPrefix, "")
         val sourcePart = line.substring(commaIndex + 1).trim()
         if (name.isBlank()) return@forEach
 
@@ -59,53 +65,66 @@ fun parseLiveChannels(raw: String): List<LiveChannel> {
             return@forEach
         }
 
-        val groupName = currentGroupName ?: return@forEach
-        val parsedLine = sourcePart.toLiveChannelLineOrNull(channelName = name) ?: return@forEach
-        val key = LiveChannelKey(groupName = groupName, channelName = parsedLine.channelName)
-        val lines = channels.getOrPut(key) { mutableListOf() }
-        if (lines.none { it.url == parsedLine.url }) {
-            lines += LiveChannelLine(name = parsedLine.lineName, url = parsedLine.url)
+        val key = LiveChannelKey(groupName = currentGroupName, channelName = name)
+        for (source in sourcePart.split(txtLineSeparator)) {
+            val parsedLine = source.toLiveChannelLineOrNull() ?: continue
+            val lines = channels.getOrPut(key) { linkedMapOf() }
+            lines.putIfAbsent(parsedLine.url, parsedLine)
         }
     }
 
-    return channels.entries
-        .filter { (_, lines) -> lines.isNotEmpty() }
-        .mapIndexed { index, (key, lines) ->
-            LiveChannel(
-                number = index + 1,
-                groupName = key.groupName,
-                name = key.channelName,
-                lines = lines.toList(),
-            )
-        }
+    return channels.entries.mapIndexed { index, (key, lines) ->
+        LiveChannel(index + 1, key.groupName, key.channelName, lines.values.toList())
+    }
 }
 
 private fun parseM3uLiveChannels(raw: String): List<LiveChannel> {
-    val channels = linkedMapOf<LiveChannelKey, MutableList<LiveChannelLine>>()
+    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<Pair<String, Map<String, String>>, LiveChannelLine>>()
     var pendingChannel: M3uChannelMetadata? = null
+    var legacyGroups = emptyList<String>()
+    val headers = linkedMapOf<String, String>()
 
     raw.lineSequence().forEach { rawLine ->
         val line = rawLine.trim()
         when {
-            line.startsWith("#EXTINF", ignoreCase = true) -> {
+            line.startsWith("#EXTINF:", ignoreCase = true) -> {
                 pendingChannel = line.toM3uChannelMetadata()
+                if (pendingChannel?.groupName?.isNotEmpty() == true) legacyGroups = emptyList()
+                headers.clear()
             }
-            line.startsWith("http://", ignoreCase = true) || line.startsWith("https://", ignoreCase = true) -> {
-                val metadata = pendingChannel ?: return@forEach
-                val key = LiveChannelKey(
-                    groupName = metadata.groupName,
-                    channelName = metadata.channelName,
-                )
-                val lines = channels.getOrPut(key) { mutableListOf() }
-                if (lines.none { it.url == line }) {
-                    lines += LiveChannelLine(
-                        name = "线路${lines.size + 1}",
-                        url = line,
-                    )
+            line.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                legacyGroups = line.substringAfter(':').split(';').map(String::trim).filter(String::isNotEmpty)
+            }
+            pendingChannel != null && line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                val option = line.substringAfter(':')
+                val header = when (option.substringBefore('=').trim().lowercase()) {
+                    "http-user-agent" -> "user-agent"
+                    "http-referrer", "http-referer" -> "referer"
+                    "http-origin" -> "origin"
+                    else -> return@forEach
                 }
-                pendingChannel = null
+                headers.putLiveHeader(header, option.substringAfter('=', "").trim().removeSurrounding("\""))
             }
-            line.isNotBlank() && !line.startsWith("#") -> pendingChannel = null
+            pendingChannel != null && line.startsWith("#EXTHTTP:", ignoreCase = true) -> {
+                val jsonHeaders = try {
+                    Json.parseToJsonElement(line.substringAfter(':')) as? JsonObject
+                } catch (_: SerializationException) {
+                    null
+                }
+                headers.putAll(jsonHeaders.toLiveHeaders())
+            }
+            line.isNotBlank() && !line.startsWith('#') -> {
+                val metadata = pendingChannel ?: return@forEach
+                pendingChannel = null
+                val route = line.toLiveStreamLine(headers = headers) ?: return@forEach
+                val groups = if (metadata.groupName.isNotEmpty()) listOf(metadata.groupName)
+                else legacyGroups.ifEmpty { listOf("其他") }
+                for (group in groups) {
+                    val key = LiveChannelKey(group, metadata.channelName)
+                    val lines = channels.getOrPut(key) { linkedMapOf() }
+                    lines.putIfAbsent(route.requestKey, route.copy(name = "线路${lines.size + 1}"))
+                }
+            }
         }
     }
 
@@ -114,7 +133,7 @@ private fun parseM3uLiveChannels(raw: String): List<LiveChannel> {
             number = index + 1,
             groupName = key.groupName,
             name = key.channelName,
-            lines = lines.toList(),
+            lines = lines.values.toList(),
         )
     }
 }
@@ -123,10 +142,11 @@ private fun String.toM3uChannelMetadata(): M3uChannelMetadata? {
     val displayName = substringAfter(',', missingDelimiterValue = "").trim()
     val channelName = extractM3uAttribute("tvg-name")
         .ifBlank { displayName }
+        .let { cleanHtml(it).trim() }
         .ifBlank { return null }
     return M3uChannelMetadata(
-        groupName = extractM3uAttribute("group-title").ifBlank { "其他" },
-        channelName = cleanHtml(channelName).trim(),
+        groupName = extractM3uAttribute("group-title"),
+        channelName = channelName,
     )
 }
 
@@ -146,31 +166,48 @@ private data class M3uChannelMetadata(
     val channelName: String,
 )
 
-private data class ParsedLiveChannelLine(
-    val channelName: String,
-    val lineName: String,
-    val url: String,
-)
-
-private fun String.toLiveChannelLineOrNull(channelName: String): ParsedLiveChannelLine? {
-    val metadataIndex = indexOf('$')
-    val url = substringBefore('$').trim()
-    val lineName = if (metadataIndex >= 0 && metadataIndex < lastIndex) {
-        substring(metadataIndex + 1)
-            .substringBefore('$')
-            .trim()
-            .takeIf { it.startsWith(LIVE_LINE_METADATA_PREFIX) }
-            .orEmpty()
-    } else {
-        ""
-    }
-    if (!url.startsWith("http://") && !url.startsWith("https://")) return null
-
-    return ParsedLiveChannelLine(
-        channelName = channelName,
-        lineName = lineName,
-        url = url,
-    )
+private fun String.toLiveChannelLineOrNull(): LiveChannelLine? {
+    val url = substringBefore('$').trim().httpLiveStreamUrlOrNull() ?: return null
+    val lineName = substringAfter('$', "").substringBefore('$').trim()
+        .takeIf { it.startsWith(LIVE_LINE_METADATA_PREFIX) }.orEmpty()
+    return LiveChannelLine(name = lineName, url = url)
 }
 
+internal fun String.toLiveStreamLine(
+    name: String = "",
+    headers: Map<String, String> = emptyMap(),
+): LiveChannelLine? {
+    val url = substringBefore('|').trim().httpLiveStreamUrlOrNull() ?: return null
+    val requestHeaders = headers.toMutableMap()
+    for (field in substringAfter('|', "").split('&')) {
+        val value = field.substringAfter('=', "")
+        if (value.isEmpty()) continue
+        try {
+            requestHeaders.putLiveHeader(
+                URLDecoder.decode(field.substringBefore('='), Charsets.UTF_8.name()),
+                URLDecoder.decode(value, Charsets.UTF_8.name()),
+            )
+        } catch (_: IllegalArgumentException) {
+            // A malformed header suffix does not invalidate the channel URL.
+        }
+    }
+    return LiveChannelLine(name, url, requestHeaders.toMap())
+}
+
+internal fun MutableMap<String, String>.putLiveHeader(name: String, value: String) {
+    val key = name.trim().lowercase().let { if (it == "referrer") "referer" else it }
+    if (!liveHeaderName.matches(key) || value.any { it < ' ' && it != '\t' || it == '\u007f' }) return
+    if (value.isNotBlank()) put(key, value.trim())
+}
+
+private fun String.httpLiveStreamUrlOrNull(): String? {
+    val url = if (startsWith("video://", ignoreCase = true)) substring("video://".length) else this
+    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
+    return url.takeIf { it.toHttpUrlOrNull() != null }
+}
+
+private val cctvNumberPrefix = Regex("^\\d+(?=CCTV-)")
+private val liveHeaderName = Regex("[a-z0-9!#\u0024%&'*+.^_`|~-]+")
+// A hash followed by a new URL separates routes; other URL fragments stay intact.
+private val txtLineSeparator = Regex("#\\s*(?=[a-z][a-z0-9+.-]*://)", RegexOption.IGNORE_CASE)
 private const val LIVE_LINE_METADATA_PREFIX = "LR•IPV4•29『线路"

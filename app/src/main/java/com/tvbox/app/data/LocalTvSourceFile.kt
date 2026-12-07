@@ -19,7 +19,7 @@ import java.net.URISyntaxException
 import java.util.Locale
 
 internal const val LOCAL_TV_SOURCE_PATH_EXAMPLE = "file:///storage/emulated/0/Download/iptv.m3u"
-internal const val LOCAL_TV_SOURCE_PATH_HINT = "请输入电视上的 .m3u 或 .m3u8 文件完整路径。"
+internal const val LOCAL_TV_SOURCE_PATH_HINT = "请输入电视上的 .m3u、.m3u8、.txt 或 .json 文件完整路径。"
 
 internal fun normalizeLocalTvSourcePath(value: String): String? {
     val raw = value.trim()
@@ -44,21 +44,34 @@ internal fun normalizeLocalTvSourcePath(value: String): String? {
         else -> return null
     }
     if (!path.startsWith('/') || path.startsWith("//") || path.any(Char::isISOControl)) return null
-    return path.takeIf { File(it).isM3uPlaylistPath() }
+    return path.takeIf { File(it).isTvPlaylistPath() }
 }
 
 internal fun resolveLocalTvSourceFile(path: String, roots: List<File>): File {
     val normalized = normalizeLocalTvSourcePath(path) ?: throw IOException(LOCAL_TV_SOURCE_PATH_HINT)
     val file = File(normalized).canonicalFile
-    if (!file.isM3uPlaylistPath() || roots.none { file.toPath().startsWith(it.canonicalFile.toPath()) }) {
+    if (!file.isTvPlaylistPath() || roots.none { file.toPath().startsWith(it.canonicalFile.toPath()) }) {
         throw IOException("请选择电视共享存储或 U 盘中的播放列表。")
     }
     return file
 }
 
-private fun File.isM3uPlaylistPath(): Boolean = when (extension.lowercase(Locale.ROOT)) {
-    "m3u", "m3u8" -> true
+private fun File.isTvPlaylistPath(): Boolean = when (extension.lowercase(Locale.ROOT)) {
+    "m3u", "m3u8", "txt", "json" -> true
     else -> false
+}
+
+internal fun resolveRelativeTvPlaylist(config: File, address: String): File? {
+    val uri = try {
+        URI(address.replace(" ", "%20"))
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    if (uri.isAbsolute || uri.rawAuthority != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    val relative = uri.path?.takeIf { it.isNotEmpty() && !it.startsWith('/') && it.none(Char::isISOControl) } ?: return null
+    val folder = config.canonicalFile.parentFile ?: return null
+    val file = File(folder, relative).canonicalFile
+    return file.takeIf { it.isTvPlaylistPath() && it.toPath().startsWith(folder.toPath()) }
 }
 
 internal class LocalTvPathPermissionRequired : IOException("读取该路径需要文件访问权限。你也可以用系统文件选择器重新选择。")
@@ -75,7 +88,9 @@ internal class LocalTvSourceFileReader(context: Context) {
 
     suspend fun read(path: String): Pair<String, List<LiveChannel>> = withContext(Dispatchers.IO) {
         val file = resolveLocalTvSourceFile(path, sharedStorageRoots())
-        val channels = readLocalTvPlaylist { openFile(file) }
+        val channels = readLocalTvPlaylist(
+            openRelativeFile = { url -> resolveRelativeTvPlaylist(file, url)?.let(::openFile) },
+        ) { openFile(file) }
         file.name.take(80) to channels
     }
 

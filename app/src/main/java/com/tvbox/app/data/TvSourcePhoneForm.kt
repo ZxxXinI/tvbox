@@ -12,7 +12,7 @@ internal fun tvSourcePhoneForm(
     val field = if (localFile) "path" else "address"
     val title = if (localFile) "导入本地电视源" else "添加电视源"
     val instructions = if (localFile) "请输入文件在电视上的完整路径。"
-        else "请输入用于电视直播的 M3U 频道列表地址。"
+        else "请输入 M3U、TXT 或 FongMi JSON 电视频道列表地址。"
     val label = if (localFile) "文件路径" else "订阅地址"
     val inputType = if (localFile) "text" else "url"
     val example = if (localFile) {

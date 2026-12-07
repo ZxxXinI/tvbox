@@ -1,4 +1,4 @@
-package com.tvbox.app.domain
+﻿package com.tvbox.app.domain
 
 import kotlinx.serialization.Serializable
 
@@ -84,7 +84,10 @@ data class LiveChannel(
 data class LiveChannelLine(
     val name: String,
     val url: String,
-)
+    val headers: Map<String, String> = emptyMap(),
+) {
+    internal val requestKey get() = url to headers
+}
 
 data class LiveChannelSource(
     val id: String,

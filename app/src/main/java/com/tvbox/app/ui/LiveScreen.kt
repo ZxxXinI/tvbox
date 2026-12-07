@@ -67,7 +67,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.tvbox.app.domain.LivePlaybackWatchdog
 import com.tvbox.app.domain.LiveChannel
@@ -133,7 +136,7 @@ private fun LiveSourcesUnavailable(
                 textAlign = TextAlign.Center,
             )
             Text(
-                if (noSources) "默认电视源已关闭。请导入本地 M3U 文件，或添加一个订阅地址。"
+                if (noSources) "默认电视源已关闭。请导入本地频道列表，或添加订阅地址。"
                 else error ?: "请检查电视源设置后重试。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -169,7 +172,8 @@ private fun LivePlayerScreen(
     val channels = state.liveChannels
     val currentChannel = channels[state.liveChannelIndex.coerceIn(0, channels.lastIndex)]
     val currentLine = currentChannel.lines[state.liveLineIndex.coerceIn(0, currentChannel.lines.lastIndex)]
-    val latestLineUrl = rememberUpdatedState(currentLine.url)
+    val requestKey = currentLine.requestKey
+    val latestRequestKey = rememberUpdatedState(requestKey)
     val latestSourceId = rememberUpdatedState(state.liveSourceId)
 
     val context = LocalContext.current
@@ -209,10 +213,10 @@ private fun LivePlayerScreen(
     var promptNonce by remember { mutableIntStateOf(0) }
     var promptVisible by remember { mutableStateOf(false) }
     var channelBadgeVisible by remember { mutableStateOf(true) }
-    var bufferingLineUrl by remember { mutableStateOf<String?>(null) }
+    var bufferingRequest by remember { mutableStateOf<Pair<String, Map<String, String>>?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
-    var automaticSwitchLineUrl by remember { mutableStateOf<String?>(null) }
-    val latestAutomaticSwitchLineUrl = rememberUpdatedState(automaticSwitchLineUrl)
+    var automaticSwitchRequest by remember { mutableStateOf<Pair<String, Map<String, String>>?>(null) }
+    val latestAutomaticSwitchRequest = rememberUpdatedState(automaticSwitchRequest)
 
     fun showPrompt(message: String) {
         promptMessage = message
@@ -248,9 +252,9 @@ private fun LivePlayerScreen(
 
     fun switchLiveLineAfterIssue() {
         if (!session.canPlay) return
-        val lineUrl = latestLineUrl.value
-        if (latestAutomaticSwitchLineUrl.value == lineUrl) return
-        automaticSwitchLineUrl = lineUrl
+        val request = latestRequestKey.value
+        if (latestAutomaticSwitchRequest.value == request) return
+        automaticSwitchRequest = request
         actions.advanceLiveLineAfterFailure()
     }
 
@@ -287,7 +291,7 @@ private fun LivePlayerScreen(
                 if (!playWhenReady) {
                     bufferMonitor.onPaused()
                     playbackWatchdog.onPaused()
-                    bufferingLineUrl = null
+                    bufferingRequest = null
                 }
             }
 
@@ -300,13 +304,13 @@ private fun LivePlayerScreen(
                                 nowMs = System.currentTimeMillis(),
                             ),
                         )
-                        if (player.playWhenReady && bufferingLineUrl != latestLineUrl.value) {
-                            bufferingLineUrl = latestLineUrl.value
+                        if (player.playWhenReady && bufferingRequest != latestRequestKey.value) {
+                            bufferingRequest = latestRequestKey.value
                             bufferingCheckNonce++
                         }
                     }
                     Player.STATE_READY -> {
-                        bufferingLineUrl = null
+                        bufferingRequest = null
                         handleBufferDecision(
                             bufferMonitor.onReady(
                                 playWhenReady = player.playWhenReady,
@@ -315,7 +319,7 @@ private fun LivePlayerScreen(
                         )
                     }
                     Player.STATE_ENDED -> {
-                        bufferingLineUrl = null
+                        bufferingRequest = null
                         switchLiveLineAfterIssue()
                     }
                 }
@@ -328,25 +332,32 @@ private fun LivePlayerScreen(
         }
     }
 
-    LaunchedEffect(currentLine.url) {
+    LaunchedEffect(requestKey) {
         bufferMonitor.onMediaChanged()
         playbackWatchdog.onMediaChanged()
-        bufferingLineUrl = null
-        automaticSwitchLineUrl = null
+        bufferingRequest = null
+        automaticSwitchRequest = null
         channelBadgeVisible = true
-        player.setMediaItem(MediaItem.fromUri(currentLine.url))
+        val mediaItem = MediaItem.fromUri(currentLine.url)
+        if (currentLine.headers.isEmpty()) {
+            player.setMediaItem(mediaItem)
+        } else {
+            val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(currentLine.headers)
+            val mediaSource = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).createMediaSource(mediaItem)
+            player.setMediaSource(mediaSource)
+        }
         player.prepare()
         session.preparePlayback(player)
         delay(CHANNEL_BADGE_HIDE_DELAY_MS)
         channelBadgeVisible = false
     }
 
-    LaunchedEffect(bufferingCheckNonce, bufferingLineUrl) {
-        val watchedLineUrl = bufferingLineUrl ?: return@LaunchedEffect
+    LaunchedEffect(bufferingCheckNonce, bufferingRequest) {
+        val watchedRequest = bufferingRequest ?: return@LaunchedEffect
         delay(LIVE_CONTINUOUS_BUFFER_THRESHOLD_MS)
         if (
-            bufferingLineUrl == watchedLineUrl &&
-            latestLineUrl.value == watchedLineUrl &&
+            bufferingRequest == watchedRequest &&
+            latestRequestKey.value == watchedRequest &&
             player.playbackState == Player.STATE_BUFFERING
         ) {
             handleBufferDecision(
@@ -358,7 +369,7 @@ private fun LivePlayerScreen(
         }
     }
 
-    LaunchedEffect(player, currentLine.url) {
+    LaunchedEffect(player, requestKey) {
         while (true) {
             delay(LIVE_PROGRESS_SAMPLE_INTERVAL_MS)
             if (

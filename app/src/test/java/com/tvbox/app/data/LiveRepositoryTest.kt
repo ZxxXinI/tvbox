@@ -45,9 +45,11 @@ class LiveRepositoryTest {
         )
         assertEquals("/storage/ABCD-0123/TV/list.m3u", normalizeLocalTvSourcePath("/storage/ABCD-0123/TV/list.m3u"))
         assertEquals("/storage/emulated/0/TV/list.m3u", normalizeLocalTvSourcePath("file://storage/emulated/0/TV/list.m3u"))
+        assertEquals("/storage/emulated/0/TV/list.TXT", normalizeLocalTvSourcePath("file:///storage/emulated/0/TV/list.TXT"))
+        assertEquals("/storage/emulated/0/TV/live.json", normalizeLocalTvSourcePath("file:///storage/emulated/0/TV/live.json"))
         for (path in listOf(
             "https://example.test/list.m3u", "file://example.test/list.m3u", "TV/list.m3u",
-            "file:///storage/iptv.txt", "file:///storage/%00.m3u", "file:///storage/.m3u?token=sample",
+            "file:///storage/iptv.xml", "file:///storage/%00.m3u", "file:///storage/.m3u?token=sample",
         )) {
             assertNull(path, normalizeLocalTvSourcePath(path))
         }
@@ -68,6 +70,16 @@ class LiveRepositoryTest {
     }
 
     @Test
+    fun resolvesLocalJsonReferencesWithinTheConfigFolder() {
+        val folder = File("/storage/emulated/0/Download/tv").canonicalFile
+        val config = File(folder, "live.json")
+        assertEquals(File(folder, "channels/live list.txt").canonicalFile, resolveRelativeTvPlaylist(config, "./channels/live%20list.txt"))
+        for (path in listOf("../other.m3u", "%2e%2e/other.m3u", "/storage/other.txt", "file:///storage/other.txt", "notes.pdf")) {
+            assertNull(path, resolveRelativeTvPlaylist(config, path))
+        }
+    }
+
+    @Test
     fun disablingDefaultsSkipsTheirRequestAndKeepsOnlySelectedGroups() = runBlocking {
         val defaultRequests = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -77,7 +89,7 @@ class LiveRepositoryTest {
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
-        server.createContext("/playlist") { exchange ->
+        server.createContext("/playlist.txt") { exchange ->
             val bytes = MIXED_PLAYLIST.toByteArray()
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -88,7 +100,7 @@ class LiveRepositoryTest {
             val base = "http://127.0.0.1:${server.address.port}"
             val repository = DefaultLiveRepository(listOf("$base/default"))
             assertEquals(emptyList<String>(), repository.getChannels(TvSourceSettings(false)).map { it.name })
-            val preferred = CustomTvSource("one", "订阅", "$base/playlist?token=sample", setOf("央视"), 1)
+            val preferred = CustomTvSource("one", "订阅", "$base/playlist.txt?token=sample", setOf("央视"), 1)
             val missing = preferred.copy(id = "two", subscriptionUrl = "$base/missing")
             val onlyCustom = TvSourceSettings(false, listOf(preferred, missing))
             assertEquals(listOf("CCTV-6 电影"), repository.getChannels(onlyCustom).map { it.name })
@@ -116,6 +128,157 @@ class LiveRepositoryTest {
     }
 
     @Test
+    fun txtPlaylistHandlesUngroupedChannelsAndAlternatesInEveryImportPath() = runBlocking {
+        val main = "https://example.test/main?v=a%23b#details"
+        val backup = "https://example.test/backup"
+        val playlist = """
+            CCTV-6,$main# $backup${'$'}备用
+            CCTV-6,$backup
+            新闻,#genre#
+            CCTV-13,rtsp://example.test/unsupported#http://example.test/news
+        """.trimIndent()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/iptv.php") { exchange ->
+            val bytes = playlist.toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/iptv.php"
+            val repository = DefaultLiveRepository(listOf(url))
+            val subscription = repository.getSubscription(url)
+            assertEquals(listOf("其他", "新闻"), subscription.map { it.groupName })
+            assertEquals(listOf("CCTV-6", "CCTV-13"), subscription.map { it.name })
+            assertEquals(listOf(main, backup), subscription.first().lines.map { it.url })
+            assertEquals("http://example.test/news", subscription.last().lines.single().url)
+            assertEquals(subscription, readLocalTvPlaylist { ("\uFEFF" + playlist).byteInputStream() })
+            assertEquals(subscription, repository.getChannels(TvSourceSettings()))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun importsM3uChannelsWithVideoUrlWrapperAndKeepsStreamQuery() = runBlocking {
+        val playlist = """
+            #EXTM3U
+            #EXTINF:-1 group-title="央视",CCTV-1
+            video://https://example.test/channel.m3u8?token=a%23b
+            #EXTINF:-1 group-title="央视",CCTV-1
+            https://example.test/channel.m3u8?token=a%23b
+        """.trimIndent()
+        val channel = readLocalTvPlaylist { playlist.byteInputStream() }.single()
+        assertEquals("CCTV-1", channel.name)
+        assertEquals("https://example.test/channel.m3u8?token=a%23b", channel.lines.single().url)
+    }
+
+    @Test
+    fun m3uKeepsExtendedGroupsAndHeadersPerRouteIncludingSameUrlAlternates() = runBlocking {
+        val playlist = """
+            #EXTM3U
+            #EXTINF:-1,新闻频道
+            #EXTGRP:新闻
+            #EXTVLCOPT:http-referrer="https://example.test/vlc"
+            #EXTHTTP:{"Referer":"https://example.test/json","X-Playlist":"hd","X-Invalid":"one\r\ntwo"}
+            https://example.test/live.m3u8?v=a%23b|User-Agent=TV%20Box%2B&Origin=https%3A%2F%2Fexample.test
+            #EXTINF:-1,新闻频道
+            #EXTVLCOPT:http-user-agent=Backup Agent
+            https://example.test/live.m3u8?v=a%23b
+            #EXTINF:-1,普通频道
+            https://example.test/regular
+            #EXTINF:-1 group-title="体育",体育频道
+            https://example.test/sport
+            #EXTINF:-1,无分组频道
+            https://example.test/other
+        """.trimIndent()
+        val channels = readLocalTvPlaylist { playlist.byteInputStream() }
+        assertEquals(listOf("新闻", "新闻", "体育", "其他"), channels.map { it.groupName })
+        val routes = channels.first().lines
+        assertEquals(List(2) { "https://example.test/live.m3u8?v=a%23b" }, routes.map { it.url })
+        assertEquals(
+            mapOf("referer" to "https://example.test/json", "x-playlist" to "hd", "user-agent" to "TV Box+", "origin" to "https://example.test"),
+            routes[0].headers,
+        )
+        assertEquals(mapOf("user-agent" to "Backup Agent"), routes[1].headers)
+        assertTrue(channels.drop(1).all { it.lines.single().headers.isEmpty() })
+
+        val source = CustomTvSource("local", "本地", null, setOf("新闻"), channels.size, channels)
+        val settings = TvSourceSettings(false, listOf(source))
+        val restored = Json.decodeFromString<TvSourceSettings>(Json.encodeToString(settings))
+        assertEquals(routes, DefaultLiveRepository().getChannels(restored).first().lines)
+    }
+
+    @Test
+    fun importsFongMiGroupArrayFromLocalFile() = runBlocking {
+        val channels = readLocalTvPlaylist { FONGMI_GROUPS.byteInputStream() }
+        assertEquals(listOf("新闻"), channels.map { it.groupName })
+        val routes = channels.single().lines
+        assertEquals(listOf("主线", "备用"), routes.map { it.name })
+        assertEquals(listOf("https://example.test/main.m3u8", "https://example.test/backup.m3u8"), routes.map { it.url })
+        assertTrue(routes.all { it.headers == mapOf("referer" to "https://example.test/watch") })
+    }
+
+    @Test
+    fun importsLivesConfigWithRelativeExternalListsAndLegacyEncoding() = runBlocking {
+        val config = """
+            {
+                "sites": [{"name":"点播站"}],
+                "lives": [
+                    {"name":"内嵌", "groups":$FONGMI_GROUPS},
+                    {"name":"本地电视", "url":"./live.txt", "ua":"TV Test"},
+                    {"name":"不可用", "url":"./missing.txt"}
+                ]
+            }
+        """.trimIndent()
+        val legacyChannels = "[高清]地方台,https://example.test/local.m3u8"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        mapOf(
+            "/sources/config.json" to config.toByteArray(),
+            "/sources/live.txt" to legacyChannels.toByteArray(charset("GB18030")),
+        ).forEach { (path, body) ->
+            server.createContext(path) { exchange ->
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}/sources"
+            val repository = DefaultLiveRepository(emptyList())
+            val online = repository.getSubscription("$base/config.json")
+            val localConfig = config.replace("./live.txt", "$base/live.txt")
+            assertEquals(online, readLocalTvPlaylist { localConfig.byteInputStream() })
+            val localFiles = readLocalTvPlaylist(
+                openRelativeFile = { if (it == "./live.txt") legacyChannels.byteInputStream(charset("GB18030")) else null },
+            ) { config.byteInputStream() }
+            assertEquals(online, localFiles)
+            assertEquals(listOf("新闻", "其他"), online.map { it.groupName })
+            assertEquals("[高清]地方台", online.last().name)
+            assertEquals(mapOf("user-agent" to "TV Test"), online.last().lines.single().headers)
+            val legacy = readLocalTvPlaylist { legacyChannels.byteInputStream(charset("GB18030")) }
+            assertEquals(legacy, readLocalTvPlaylist { legacyChannels.byteInputStream() })
+            assertEquals("[高清]地方台", legacy.single().name)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun normalizesGithubFileLinksAndKeepsOtherSubscriptionAddresses() {
+        assertEquals(
+            "https://raw.githubusercontent.com/wujb1976/yingyue/main/live/andxzb.txt",
+            normalizeTvSubscriptionUrl("https://github.com/wujb1976/yingyue/blob/main/live/andxzb.txt?plain=1#L2"),
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/owner/repo/refs/heads/main/playlist%20file.m3u",
+            normalizeTvSubscriptionUrl("https://github.com/owner/repo/blob/refs/heads/main/playlist%20file.m3u"),
+        )
+        assertEquals("https://github.com/owner/repo", normalizeTvSubscriptionUrl("https://github.com/owner/repo"))
+        assertEquals("http://example.test/iptv.php?token=abc", normalizeTvSubscriptionUrl("http://example.test/iptv.php?token=abc"))
+    }
+
+    @Test
     fun rejectsSingleChannelHlsAndInvalidEncoding() = runBlocking {
         val hls = "#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8.0,\nhttps://example.test/segment.ts"
         val failure = runCatching { readLocalTvPlaylist { hls.byteInputStream() } }.exceptionOrNull()
@@ -126,6 +289,15 @@ class LiveRepositoryTest {
     }
 
     private companion object {
+        val FONGMI_GROUPS = """
+            [{"name":"新闻","channel":[
+                {"name":"新闻一台","header":{"Referer":"https://example.test/watch"},"urls":[
+                    "https://example.test/main.m3u8${'$'}主线",
+                    "https://example.test/backup.m3u8${'$'}备用",
+                    "rtsp://example.test/unsupported"
+                ]}
+            ]}]
+        """.trimIndent()
         val MIXED_PLAYLIST = """
             #EXTM3U
             #EXTINF:-1 group-title="央视",CCTV-6 电影
