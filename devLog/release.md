@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-08 16:50 - TVBox v1.4.6 双平台正式发布与 OTA
+
+- GitHub 与 Gitee 的 v1.4.6 标签均指向源码 `14df6d7`。版本码为 10406，203 项单元测试、关键 Lint、签名 Release 构建、证书比对和 16 KB 对齐校验通过。
+- Gitee 整包下载和 GitHub HTTP Range 分段整包下载均与签名 APK 一致。安装包为 5,461,243 字节，SHA-256 为 `c5ddccc744ba9dd0c84620f52561c67e87cbcde9fb0e5de2d30e4b504c20c947`。
+- 两边公开下载的 `update.json` 均为 1,422 字节，SHA-256 为 `2fc79b9def4b976ebddf785e140bca0bccc2d604af79fd8036c24cd0b8e79bc3`。两个主分支同步同一份清单，APK 使用已核验的 Gitee 下载地址。
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.6) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.4.6)
+
 ## 2026-12-08 16:43 - 准备 TVBox v1.4.6 发行版
 
 - `app/build.gradle.kts` 更新版本号为 1.4.6（10406）。`README.md` 同步版本和 ADB 安装示例，`CHANGELOG.md` 收录用户审核通过的发行说明。
