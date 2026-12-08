@@ -5,6 +5,7 @@
 - GitHub 与 Gitee 的 v1.4.6 标签均指向源码 `14df6d7`。版本码为 10406，203 项单元测试、关键 Lint、签名 Release 构建、证书比对和 16 KB 对齐校验通过。
 - Gitee 整包下载和 GitHub HTTP Range 分段整包下载均与签名 APK 一致。安装包为 5,461,243 字节，SHA-256 为 `c5ddccc744ba9dd0c84620f52561c67e87cbcde9fb0e5de2d30e4b504c20c947`。
 - 两边公开下载的 `update.json` 均为 1,422 字节，SHA-256 为 `2fc79b9def4b976ebddf785e140bca0bccc2d604af79fd8036c24cd0b8e79bc3`。两个主分支同步同一份清单，APK 使用已核验的 Gitee 下载地址。
+- 两个实际 OTA 地址均读到 1.4.6（10406）。Gitee 原始地址返回的清单与发行附件逐字节一致，GitHub 仓库 API 返回相同字节，GitHub Raw 在短暂缓存后也返回了 1.4.6。
 - [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.6) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.4.6)
 
 ## 2026-12-08 16:43 - 准备 TVBox v1.4.6 发行版
