@@ -43,6 +43,7 @@ private val SidebarMuted = Color.White.copy(alpha = 0.6f)
 @Composable
 internal fun PlayerSettingsSidebar(
     panel: PlayerPanel,
+    diagnostics: PlaybackDiagnostics,
     sources: List<PlaySource>,
     sourceIndex: Int,
     episodeIndex: Int,
@@ -113,6 +114,7 @@ internal fun PlayerSettingsSidebar(
                                 PlayerPanel.Intro -> introSkipLabel(introSeconds)
                                 PlayerPanel.Episodes -> episodeTitle
                                 PlayerPanel.Sources -> source.name
+                                PlayerPanel.Info -> ""
                                 else -> error("Expected a playback settings entry")
                             }
                             PlaybackSettingsRow(
@@ -190,6 +192,7 @@ internal fun PlayerSettingsSidebar(
                             )
                         }
                     }
+                    PlayerPanel.Info -> PlaybackInfoContent(diagnostics, diagnostics.mode, contentModifier, initialFocus)
                     PlayerPanel.None -> Unit
                 }
             }
@@ -325,6 +328,7 @@ private val PlayerPanel.settingsTitle: String
         PlayerPanel.Intro -> "片头"
         PlayerPanel.Episodes -> "选集"
         PlayerPanel.Sources -> "线路"
+        PlayerPanel.Info -> "播放信息"
     }
 
 private fun Modifier.initialFocusWhen(useRequester: Boolean, requester: FocusRequester) =

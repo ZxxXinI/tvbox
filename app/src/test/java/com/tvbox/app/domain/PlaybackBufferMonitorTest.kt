@@ -73,7 +73,7 @@ class PlaybackBufferMonitorTest {
 
     @Test
     fun vodUsesTheConfiguredStartupAndContinuousTimeouts() {
-        val monitor = PlaybackBufferMonitor.forVod(PlaybackBufferSettings(startupSeconds = 8, continuousSeconds = 18))
+        val monitor = PlaybackBufferMonitor.forPlayback(PlaybackBufferSettings(startupSeconds = 8, continuousSeconds = 18))
         monitor.onBuffering(true, 0L)
         assertEquals(8_000L, monitor.remainingBufferTimeMs(0L))
         assertNull(monitor.onBuffering(true, 7_999L))
@@ -87,7 +87,7 @@ class PlaybackBufferMonitorTest {
 
     @Test
     fun vodDoesNotSwitchBasedOnPreviousBuffers() {
-        val monitor = PlaybackBufferMonitor.forVod(PlaybackBufferSettings())
+        val monitor = PlaybackBufferMonitor.forPlayback(PlaybackBufferSettings())
         monitor.onReady(true, 0L)
         repeat(5) { index ->
             val start = 100L + index * 10_050L

@@ -70,6 +70,7 @@ import com.tvbox.app.domain.PlatformLiveSite
 import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.TvTheme
+import com.tvbox.app.domain.VideoDecoderMode
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.TvSourceSettings
 import com.tvbox.app.domain.findBestTitleMatchIndex
@@ -191,6 +192,7 @@ data class TvBoxUiState(
     val liveSourceId: String? = null,
     val liveChannelIndex: Int = 0,
     val liveLineIndex: Int = 0,
+    val liveSelectionId: Long = 0,
     val liveLoading: Boolean = false,
     val liveError: String? = null,
     val platformLiveDestination: PlatformLiveDestination = PlatformLiveDestination.Sites,
@@ -1169,6 +1171,14 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateVideoDecoderMode(mode: VideoDecoderMode) {
+        val current = _state.value
+        if (!current.appSettingsLoaded || current.appSettings.videoDecoderMode == mode) return
+        val settings = current.appSettings.copy(videoDecoderMode = mode)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updateVideoScaleMode(mode: com.tvbox.app.domain.VideoScaleMode) {
         val settings = _state.value.appSettings.copy(videoScaleMode = mode)
         saveSettings(settings)
@@ -2039,6 +2049,7 @@ class TvBoxViewModel(
             if (channels.isEmpty()) return@update state
             state.copy(
                 liveChannelIndex = (state.liveChannelIndex + 1) % channels.size,
+                liveSelectionId = state.liveSelectionId + 1,
                 liveLineIndex = 0,
             )
         }
@@ -2077,6 +2088,14 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateShowShortcutKeyHints(show: Boolean) {
+        val current = _state.value
+        if (!current.appSettingsLoaded || current.appSettings.showShortcutKeyHints == show) return
+        val settings = current.appSettings.copy(showShortcutKeyHints = show)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updateFontScale(fontScale: TvFontScale) {
         if (_state.value.appSettings.fontScale == fontScale) return
         val settings = _state.value.appSettings.copy(fontScale = fontScale)
@@ -2091,6 +2110,7 @@ class TvBoxViewModel(
             val previousIndex = if (state.liveChannelIndex <= 0) channels.lastIndex else state.liveChannelIndex - 1
             state.copy(
                 liveChannelIndex = previousIndex,
+                liveSelectionId = state.liveSelectionId + 1,
                 liveLineIndex = 0,
             )
         }
@@ -2101,7 +2121,7 @@ class TvBoxViewModel(
         val lines = state.liveChannels.getOrNull(state.liveChannelIndex)?.lines.orEmpty()
         if (lines.size <= 1) return false
         _state.update {
-            it.copy(liveLineIndex = (it.liveLineIndex + 1) % lines.size)
+            it.copy(liveLineIndex = (it.liveLineIndex + 1) % lines.size, liveSelectionId = it.liveSelectionId + 1)
         }
         return true
     }
@@ -2112,18 +2132,16 @@ class TvBoxViewModel(
         if (lines.size <= 1) return false
         _state.update {
             val previousIndex = if (it.liveLineIndex <= 0) lines.lastIndex else it.liveLineIndex - 1
-            it.copy(liveLineIndex = previousIndex)
+            it.copy(liveLineIndex = previousIndex, liveSelectionId = it.liveSelectionId + 1)
         }
         return true
     }
 
-    fun advanceLiveLineAfterFailure(): Boolean {
-        val state = _state.value
-        val lines = state.liveChannels.getOrNull(state.liveChannelIndex)?.lines.orEmpty()
-        val nextIndex = state.liveLineIndex + 1
-        if (nextIndex !in lines.indices) return false
-        _state.update { it.copy(liveLineIndex = nextIndex) }
-        return true
+    internal fun updateRecoveredLiveLine(selectionId: Long, index: Int) {
+        _state.update { state ->
+            if (state.screen != TvScreen.Live || state.liveSelectionId != selectionId || state.liveLoading) state
+            else state.copy(liveLineIndex = index)
+        }
     }
 
     private fun switchPlatformLiveSite(site: PlatformLiveSite) {
@@ -2348,7 +2366,9 @@ class TvBoxViewModel(
     fun selectLiveChannelNumber(number: Int, sourceId: String? = _state.value.liveSourceId): Boolean {
         val index = _state.value.liveCatalog.channelsFor(sourceId).indexOfFirst { it.number == number }
         if (index < 0) return false
-        _state.update { it.copy(liveSourceId = sourceId, liveChannelIndex = index, liveLineIndex = 0) }
+        _state.update {
+            it.copy(liveSourceId = sourceId, liveChannelIndex = index, liveLineIndex = 0, liveSelectionId = it.liveSelectionId + 1)
+        }
         return true
     }
 
@@ -2861,7 +2881,7 @@ class TvBoxViewModel(
         val current = _state.value
         if (current.screen != TvScreen.Live) return
         liveJob?.cancel()
-        _state.update { it.copy(liveLoading = true, liveError = null) }
+        _state.update { it.copy(liveLoading = true, liveError = null, liveSelectionId = it.liveSelectionId + 1) }
         if (!current.appSettingsLoaded) return
         val sources = current.appSettings.tvSources
         liveJob = viewModelScope.launch {

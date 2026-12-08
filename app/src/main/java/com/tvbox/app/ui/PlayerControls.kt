@@ -42,6 +42,7 @@ internal fun PlayerControls(
     playing: Boolean,
     speed: Float,
     panel: PlayerPanel,
+    diagnostics: PlaybackDiagnostics,
     videoScaleMode: VideoScaleMode,
     defaultIntroSeconds: Int,
     introSecondsOverride: Int?,
@@ -163,6 +164,7 @@ internal fun PlayerControls(
         if (sidebarOpen) {
             PlayerSettingsSidebar(
                 panel = panel,
+                diagnostics = diagnostics,
                 sources = sources,
                 sourceIndex = sourceIndex,
                 episodeIndex = episodeIndex,
@@ -205,8 +207,7 @@ internal fun ControlButton(
     ) {
         Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         if (shortcutKey != null) {
-            Spacer(Modifier.width(6.dp))
-            ShortcutKeyLabel(shortcutKey, enabled)
+            ShortcutKeyLabel(shortcutKey, enabled, Modifier.padding(start = 6.dp))
         }
     }
 }

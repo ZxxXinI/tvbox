@@ -220,6 +220,15 @@ class LiveRepositoryTest {
     }
 
     @Test
+    fun fongMiFormatIsKeptForExtensionlessStreamsAndOldHistoryStillLoads() = runBlocking {
+        val raw = """[{"name":"TV","channel":[{"name":"Demo","format":"application/vnd.apple.mpegurl","urls":["https://example.test/live"]}]}]"""
+        val route = readLocalTvPlaylist { raw.byteInputStream() }.single().lines.single()
+        assertEquals("application/x-mpegURL", route.mimeType)
+        assertEquals(route, Json.decodeFromString<LiveChannelLine>(Json.encodeToString(route)))
+        assertNull(Json.decodeFromString<LiveChannelLine>("""{"name":"Demo","url":"https://example.test/live"}""").mimeType)
+    }
+
+    @Test
     fun importsLivesConfigWithRelativeExternalListsAndLegacyEncoding() = runBlocking {
         val config = """
             {

@@ -181,10 +181,10 @@ private suspend fun loadCustomTvChannels(document: TvPlaylistDocument): List<Liv
                         else parseCustomTvChannels(text)
                     }
                 }
-                if (source.headers.isEmpty()) channels
+                if (source.headers.isEmpty() && source.mimeType == null) channels
                 else channels.map { channel ->
                     channel.copy(lines = channel.lines.map { line ->
-                        line.copy(headers = source.headers + line.headers)
+                        line.copy(headers = source.headers + line.headers, mimeType = line.mimeType ?: source.mimeType)
                     })
                 }
             }

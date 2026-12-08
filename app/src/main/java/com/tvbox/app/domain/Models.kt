@@ -85,9 +85,12 @@ data class LiveChannelLine(
     val name: String,
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    val mimeType: String? = null,
 ) {
-    internal val requestKey get() = url to headers
+    internal val requestKey get() = LiveStreamRequest(url, headers, mimeType)
 }
+
+internal data class LiveStreamRequest(val url: String, val headers: Map<String, String>, val mimeType: String?)
 
 data class LiveChannelSource(
     val id: String,

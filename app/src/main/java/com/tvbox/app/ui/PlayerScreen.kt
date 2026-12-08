@@ -71,6 +71,7 @@ import com.tvbox.app.domain.introSkipKey
 import com.tvbox.app.domain.introSkipSeconds
 import com.tvbox.app.domain.SlowBufferReason
 import com.tvbox.app.ui.components.ErrorState
+import com.tvbox.app.ui.components.LoadingState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,6 +96,11 @@ fun PlayerScreen(
         return
     }
 
+    if (!state.appSettingsLoaded) {
+        LoadingState("正在读取播放设置")
+        return
+    }
+
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     FullscreenWhilePlayingPageVisible(activity)
@@ -105,11 +111,13 @@ fun PlayerScreen(
     val initialScreenBrightness = remember(activity) {
         activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context, decoders.renderers(context)).build().apply {
             playWhenReady = true
         }
     }
+    val diagnostics = requireNotNull(rememberPlaybackDiagnostics(player, decoders))
     val adSkipEnabled = state.appSettings.experimentalAdSkipEnabled
     val mediaSourceFactory = remember(context, adSkipEnabled) { MidrollMediaSourceFactory(context, adSkipEnabled) }
     val playbackSources = remember(mediaSourceFactory, movie.apiLineId, movie.id, state.playerSourceIndex, source.episodes) {
@@ -190,7 +198,7 @@ fun PlayerScreen(
     var seekGesturePromptNonce by remember { mutableIntStateOf(0) }
     var playbackNotice by remember { mutableStateOf<String?>(null) }
     val bufferSettings = remember { state.appSettings.playbackBufferSettings }
-    val bufferMonitor = remember { PlaybackBufferMonitor.forVod(bufferSettings) }
+    val bufferMonitor = remember { PlaybackBufferMonitor.forPlayback(bufferSettings) }
     val attemptTracker = remember { PlaybackAttemptTracker() }
     var bufferingPlaybackKey by remember { mutableStateOf<String?>(null) }
     var bufferingCheckNonce by remember { mutableIntStateOf(0) }
@@ -241,12 +249,13 @@ fun PlayerScreen(
         }
     }
 
-    val handlePlaybackIssue = issue@ { issueType: PlaybackIssueType, switchPrefix: String, finalPrefix: String, message: String ->
+    val handlePlaybackIssue = issue@ { issueType: PlaybackIssueType, switchPrefix: String, finalPrefix: String,
+        message: String, localDecoderFailure: Boolean ->
         val currentState = actions.state.value
         if (!isCurrentPlayback() || (!session.canPlay && issueType != PlaybackIssueType.Error)) return@issue
         val resumePosition = resumeAnchor.positionForFailure(player.currentPosition)
         saveCurrentProgress(resumePosition, player.duration.takeIf { it > 0 } ?: 0)
-        val issueToRecord = if (attemptTracker.shouldRecordIssue(currentState.currentPlaybackKey(), issueType)) {
+        val issueToRecord = if (!localDecoderFailure && attemptTracker.shouldRecordIssue(currentState.currentPlaybackKey(), issueType)) {
             issueType
         } else {
             null
@@ -291,6 +300,7 @@ fun PlayerScreen(
             messages.switchPrefix,
             messages.finalPrefix,
             messages.message,
+            false,
         )
     }
 
@@ -308,12 +318,14 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (player.playerError != error) return
-                val message = error.localizedMessage ?: "播放失败"
+                val decoderFailure = error.isVideoDecoderFailure()
+                val message = if (decoderFailure) "当前视频解码失败" else error.localizedMessage ?: "播放失败"
                 handlePlaybackIssue(
                     PlaybackIssueType.Error,
                     "播放管家：当前线路播放失败",
                     "播放失败，播放管家已尝试所有可用线路",
                     message,
+                    decoderFailure,
                 )
             }
 
@@ -454,6 +466,7 @@ fun PlayerScreen(
         bufferingPlaybackKey = null
         bufferMonitor.onMediaChanged()
         attemptTracker.onPlaybackChanged(state.currentPlaybackKey())
+        diagnostics.beginAttempt(state.currentPlaybackKey())
         player.setMediaSources(
             playbackSources.map { it.source },
             state.playerEpisodeIndex,
@@ -904,7 +917,7 @@ fun PlayerScreen(
                 title = movie.name, sources = movie.playSources,
                 sourceIndex = state.playerSourceIndex, episodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex),
                 positionMs = uiPosition, durationMs = uiDuration, playing = uiPlaying,
-                speed = state.playerSpeed, panel = controlsPanel,
+                speed = state.playerSpeed, panel = controlsPanel, diagnostics = diagnostics,
                 videoScaleMode = state.appSettings.videoScaleMode,
                 defaultIntroSeconds = state.appSettings.defaultIntroSkipSeconds,
                 introSecondsOverride = state.appSettings.introSkipOverrides[introSkipKey(movie.apiLineId, movie.id)],

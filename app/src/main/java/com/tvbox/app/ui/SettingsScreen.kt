@@ -39,12 +39,13 @@ import com.tvbox.app.domain.AiProviders
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.TvFontScale
 import com.tvbox.app.domain.TvTheme
+import com.tvbox.app.domain.VideoDecoderMode
 import com.tvbox.app.ui.components.PageSurface
 
 private const val OPEN_SOURCE_PROJECT_URL = "https://github.com/ZxxXinI/tvbox"
 
 private enum class SettingsEditor {
-    Device, Theme, Font, Intro, PlaybackBuffer, Statistics, ClearStatistics, Provider,
+    Device, Theme, Font, Intro, PlaybackBuffer, Decoder, Statistics, ClearStatistics, Provider,
 }
 
 @Composable
@@ -136,6 +137,12 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             onDismiss = dismiss,
             onSave = actions::updatePlaybackBufferSettings,
         )
+        SettingsEditor.Decoder -> SettingsChoices(
+            "视频解码方式", VideoDecoderMode.entries, settings.videoDecoderMode, VideoDecoderMode::displayName, dismiss,
+            onSelect = actions::updateVideoDecoderMode,
+            optionDetail = VideoDecoderMode::description,
+            description = "下次进入播放页时生效。",
+        )
         SettingsEditor.Provider -> SettingsChoices(
             "服务商", AiProviders.all, provider, { it.name }, dismiss,
             onSelect = { actions.updateAiProvider(it.id) },
@@ -205,6 +212,13 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         SettingsRow("界面主题", settings.theme.displayName) { editor = SettingsEditor.Theme }
                         SettingsDivider()
                         SettingsRow("字体大小", settings.fontScale.displayName) { editor = SettingsEditor.Font }
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            "快捷键提示",
+                            settings.showShortcutKeyHints,
+                            actions::updateShowShortcutKeyHints,
+                            enabled = state.appSettingsLoaded,
+                        )
                     }
                     SettingsGroup("播放") {
                         SettingsRow("默认跳过片头", introSkipLabel(settings.defaultIntroSkipSeconds)) { editor = SettingsEditor.Intro }
@@ -212,11 +226,15 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         SettingsSwitchRow("自动换线", settings.playbackAgentAutoSwitchEnabled, actions::updatePlaybackAgentAutoSwitch)
                         SettingsDivider()
                         val buffer = settings.playbackBufferSettings
-                        SettingsRow("点播换线等待", "${buffer.startupSeconds} / ${buffer.continuousSeconds} 秒") {
+                        SettingsRow("换线等待", "${buffer.startupSeconds} / ${buffer.continuousSeconds} 秒") {
                             editor = SettingsEditor.PlaybackBuffer
                         }
                         SettingsDivider()
                         SettingsSwitchRow("去广告（实验）", settings.experimentalAdSkipEnabled, actions::updateExperimentalAdSkip)
+                        SettingsDivider()
+                        SettingsRow("视频解码方式", settings.videoDecoderMode.displayName, enabled = state.appSettingsLoaded) {
+                            editor = SettingsEditor.Decoder
+                        }
                         SettingsDivider()
                         SettingsRow("线路质量统计", "查看") { editor = SettingsEditor.Statistics }
                     }
@@ -369,13 +387,18 @@ internal fun SettingsRow(
 }
 
 @Composable
-private fun SettingsSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     SettingsRowContent(
-        title, if (checked) "开启" else "关闭", enabled = true,
-        input = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        title, if (checked) "开启" else "关闭", enabled = enabled,
+        input = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
         announceValue = false,
     ) {
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

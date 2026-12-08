@@ -78,6 +78,8 @@ internal fun LiveChannelMenu(
     onSourceSelected: (String?) -> Unit,
     onChannelSelected: (LiveChannel) -> Unit,
     onClose: (() -> Unit)?,
+    onPlaybackInfo: () -> Unit,
+    infoFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val catalog = state.liveCatalog
@@ -139,6 +141,13 @@ internal fun LiveChannelMenu(
                 }
                 onClose?.let { ControlButton("关闭", it) }
             }
+            if (!pickerOpen) {
+                ControlButton(
+                    "播放信息", onPlaybackInfo,
+                    Modifier.align(Alignment.End).padding(bottom = 6.dp).focusRequester(infoFocus)
+                        .focusProperties { up = if (canSwitchSource) sourceFocus else FocusRequester.Cancel },
+                )
+            }
             HorizontalDivider(color = channelMenuLine)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 key(sourceId) {
@@ -146,7 +155,7 @@ internal fun LiveChannelMenu(
                         channels = channels,
                         playing = playingInScope,
                         pickerOpen = pickerOpen,
-                        sourceFocus = if (canSwitchSource) sourceFocus else FocusRequester.Cancel,
+                        sourceFocus = infoFocus,
                         onChannelSelected = onChannelSelected,
                     )
                 }

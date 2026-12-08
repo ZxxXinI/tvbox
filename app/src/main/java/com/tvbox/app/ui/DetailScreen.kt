@@ -44,6 +44,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.PlayEpisode
 import com.tvbox.app.domain.PlaybackAgent
@@ -102,8 +108,26 @@ fun DetailScreen(
                     val compact = maxHeight < 560.dp
                     val posterWidth = if (compact) 118.dp else 210.dp
                     val horizontalGap = if (compact) 16.dp else 28.dp
-                    val headerMaxHeight = if (compact) 190.dp else 320.dp
-                    val descriptionLines = if (compact) 2 else 5
+                    val headerMaxHeight = minOf(maxHeight * 0.55f, if (compact) 260.dp else 340.dp)
+                    val descriptionLines = if (compact) 2 else 3
+                    val headerScroll = rememberScrollState()
+                    val expandFocus = remember { FocusRequester() }
+                    var plotClipped by remember(movie.description) { mutableStateOf(false) }
+                    var castClipped by remember(movie.actor) { mutableStateOf(false) }
+                    var expanded by remember(movie.apiLineId, movie.id) { mutableStateOf(false) }
+                    var restoreExpandFocus by remember { mutableStateOf(false) }
+                    if (expanded) {
+                        FullMovieDetails(movie) {
+                            expanded = false
+                            restoreExpandFocus = true
+                        }
+                    }
+                    LaunchedEffect(restoreExpandFocus) {
+                        if (restoreExpandFocus) {
+                            expandFocus.requestPlayerControlFocus()
+                            restoreExpandFocus = false
+                        }
+                    }
                     val sectionGap = if (compact) 12.dp else 24.dp
                     val selectedSource = movie.playSources.getOrNull(state.selectedSourceIndex)
                     val canPlay = selectedSource?.episodes?.isNotEmpty() == true
@@ -121,54 +145,27 @@ fun DetailScreen(
                                 .aspectRatio(2f / 3f),
                         )
                         Spacer(modifier = Modifier.width(horizontalGap))
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = movie.name,
-                                        style = MaterialTheme.typography.headlineLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SmallMeta(movie.typeName)
-                                        SmallMeta(movie.year)
-                                        SmallMeta(movie.remarks)
-                                    }
+                        Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f, fill = false).verticalScroll(headerScroll)) {
+                                Text(
+                                    text = movie.name,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SmallMeta(movie.typeName)
+                                    SmallMeta(movie.year)
+                                    SmallMeta(movie.remarks)
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Button(
-                                        onClick = {
-                                            actions.openPlayer(
-                                                state.selectedSourceIndex,
-                                                state.selectedEpisodeIndex,
-                                            )
-                                        },
-                                        enabled = canPlay,
-                                    ) {
-                                        Text("立即播放")
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Button(onClick = actions::goBack) {
-                                        Text("返回")
-                                    }
-                                }
+                                Spacer(modifier = Modifier.height(if (compact) 10.dp else 18.dp))
+                                InfoLine(label = "主演", value = movie.actor, onOverflow = { castClipped = it })
+                                InfoLine(label = "导演", value = movie.director)
+                                InfoLine(label = "地区", value = movie.area)
+                                InfoLine(label = "语言", value = movie.language)
                             }
-                            Spacer(modifier = Modifier.height(if (compact) 10.dp else 18.dp))
-                            InfoLine(label = "主演", value = movie.actor)
-                            InfoLine(label = "导演", value = movie.director)
-                            InfoLine(label = "地区", value = movie.area)
-                            InfoLine(label = "语言", value = movie.language)
                             Spacer(modifier = Modifier.height(if (compact) 8.dp else 12.dp))
                             Text(
                                 text = movie.description.ifBlank { "暂无简介" },
@@ -176,7 +173,25 @@ fun DetailScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = descriptionLines,
                                 overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { plotClipped = it.hasVisualOverflow },
                             )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Button(
+                                onClick = { actions.openPlayer(state.selectedSourceIndex, state.selectedEpisodeIndex) },
+                                enabled = canPlay,
+                            ) { Text("立即播放") }
+                            if (plotClipped || castClipped || headerScroll.canScrollForward || headerScroll.canScrollBackward) {
+                                SettingsActionButton(
+                                    "展开全文", { expanded = true }, selected = true,
+                                    modifier = Modifier.focusRequester(expandFocus),
+                                )
+                            }
+                            Button(onClick = actions::goBack) { Text("返回") }
                         }
                     }
                     Spacer(modifier = Modifier.height(sectionGap))
@@ -212,6 +227,52 @@ fun DetailScreen(
                     )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullMovieDetails(movie: Movie, onDismiss: () -> Unit) {
+    val scroll = rememberScrollState()
+    val closeFocus = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss) {
+        LaunchedEffect(Unit) { closeFocus.requestPlayerControlFocus() }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                val direction = when (event.key) {
+                    Key.DirectionUp -> -1
+                    Key.DirectionDown -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) {
+                    scroll.dispatchRawDelta(direction * scroll.viewportSize * 0.65f)
+                }
+                true
+            },
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(scroll),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(movie.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(movie.description.ifBlank { "暂无简介" }, style = MaterialTheme.typography.bodyLarge)
+                    for ((label, value) in listOf(
+                        "主演" to movie.actor, "导演" to movie.director,
+                        "地区" to movie.area, "语言" to movie.language,
+                    )) {
+                        if (value.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(label, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                                Text(value, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+                SettingsActionButton("关闭", onDismiss, modifier = Modifier.align(Alignment.End).focusRequester(closeFocus))
             }
         }
     }

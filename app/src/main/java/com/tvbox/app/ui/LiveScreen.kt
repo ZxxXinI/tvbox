@@ -63,19 +63,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import com.tvbox.app.domain.LivePlaybackWatchdog
 import com.tvbox.app.domain.LiveChannel
-import com.tvbox.app.domain.PlaybackBufferDecision
-import com.tvbox.app.domain.PlaybackBufferMonitor
+import com.tvbox.app.domain.runLiveRecovery
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.PageSurface
@@ -171,9 +162,10 @@ private fun LivePlayerScreen(
     KeepScreenOnWhileVisible()
     val channels = state.liveChannels
     val currentChannel = channels[state.liveChannelIndex.coerceIn(0, channels.lastIndex)]
-    val currentLine = currentChannel.lines[state.liveLineIndex.coerceIn(0, currentChannel.lines.lastIndex)]
-    val requestKey = currentLine.requestKey
-    val latestRequestKey = rememberUpdatedState(requestKey)
+    val selectionId = state.liveSelectionId
+    var retryId by remember { mutableIntStateOf(0) }
+    var failed by remember(selectionId, retryId) { mutableStateOf(false) }
+    val retryFocus = remember { FocusRequester() }
     val latestSourceId = rememberUpdatedState(state.liveSourceId)
 
     val context = LocalContext.current
@@ -184,23 +176,15 @@ private fun LivePlayerScreen(
     val initialRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-        }
-    }
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val player = remember(context) { createLivePlayer(context, decoders) }
+    val diagnostics = requireNotNull(rememberPlaybackDiagnostics(player, decoders, isLive = true))
     val playerFocusRequester = remember { FocusRequester() }
     BindPlaybackSession(session, player)
-    val bufferMonitor = remember {
-        PlaybackBufferMonitor(
-            continuousBufferThresholdMs = LIVE_CONTINUOUS_BUFFER_THRESHOLD_MS,
-            frequentBufferWindowMs = LIVE_FREQUENT_BUFFER_WINDOW_MS,
-            frequentBufferCount = LIVE_FREQUENT_BUFFER_COUNT,
-            cumulativeBufferThresholdMs = LIVE_CUMULATIVE_BUFFER_THRESHOLD_MS,
-        )
-    }
-    val playbackWatchdog = remember { LivePlaybackWatchdog() }
     var channelListVisible by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
+    var restoreInfoFocus by remember { mutableStateOf(false) }
+    val infoFocus = remember { FocusRequester() }
     var sourcePickerVisible by remember { mutableStateOf(false) }
     var selectedBrowseSourceId by remember { mutableStateOf<String?>(null) }
     val browseSourceId = selectedBrowseSourceId?.takeIf { id -> state.liveCatalog.sources.any { it.id == id } }
@@ -213,10 +197,6 @@ private fun LivePlayerScreen(
     var promptNonce by remember { mutableIntStateOf(0) }
     var promptVisible by remember { mutableStateOf(false) }
     var channelBadgeVisible by remember { mutableStateOf(true) }
-    var bufferingRequest by remember { mutableStateOf<Pair<String, Map<String, String>>?>(null) }
-    var bufferingCheckNonce by remember { mutableIntStateOf(0) }
-    var automaticSwitchRequest by remember { mutableStateOf<Pair<String, Map<String, String>>?>(null) }
-    val latestAutomaticSwitchRequest = rememberUpdatedState(automaticSwitchRequest)
 
     fun showPrompt(message: String) {
         promptMessage = message
@@ -250,18 +230,17 @@ private fun LivePlayerScreen(
         return true
     }
 
-    fun switchLiveLineAfterIssue() {
-        if (!session.canPlay) return
-        val request = latestRequestKey.value
-        if (latestAutomaticSwitchRequest.value == request) return
-        automaticSwitchRequest = request
-        actions.advanceLiveLineAfterFailure()
+    LaunchedEffect(infoOpen, restoreInfoFocus) {
+        if (!infoOpen && restoreInfoFocus) {
+            infoFocus.requestPlayerControlFocus()
+            restoreInfoFocus = false
+        }
     }
 
-    fun handleBufferDecision(decision: PlaybackBufferDecision?) {
-        if (decision != null) {
-            switchLiveLineAfterIssue()
-        }
+    fun openPlaybackInfo() {
+        channelNumberInput = ""
+        promptVisible = false
+        infoOpen = true
     }
 
     BackHandler {
@@ -282,114 +261,51 @@ private fun LivePlayerScreen(
     }
 
     DisposableEffect(player) {
-        val listener = object : androidx.media3.common.Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                switchLiveLineAfterIssue()
-            }
-
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) {
-                    bufferMonitor.onPaused()
-                    playbackWatchdog.onPaused()
-                    bufferingRequest = null
-                }
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_BUFFERING -> {
-                        handleBufferDecision(
-                            bufferMonitor.onBuffering(
-                                playWhenReady = player.playWhenReady,
-                                nowMs = System.currentTimeMillis(),
-                            ),
-                        )
-                        if (player.playWhenReady && bufferingRequest != latestRequestKey.value) {
-                            bufferingRequest = latestRequestKey.value
-                            bufferingCheckNonce++
-                        }
-                    }
-                    Player.STATE_READY -> {
-                        bufferingRequest = null
-                        handleBufferDecision(
-                            bufferMonitor.onReady(
-                                playWhenReady = player.playWhenReady,
-                                nowMs = System.currentTimeMillis(),
-                            ).decision,
-                        )
-                    }
-                    Player.STATE_ENDED -> {
-                        bufferingRequest = null
-                        switchLiveLineAfterIssue()
-                    }
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
+        onDispose { player.release() }
     }
 
-    LaunchedEffect(requestKey) {
-        bufferMonitor.onMediaChanged()
-        playbackWatchdog.onMediaChanged()
-        bufferingRequest = null
-        automaticSwitchRequest = null
-        channelBadgeVisible = true
-        val mediaItem = MediaItem.fromUri(currentLine.url)
-        if (currentLine.headers.isEmpty()) {
-            player.setMediaItem(mediaItem)
-        } else {
-            val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(currentLine.headers)
-            val mediaSource = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).createMediaSource(mediaItem)
-            player.setMediaSource(mediaSource)
+    LaunchedEffect(player, selectionId, currentChannel, session.canPlay, retryId) {
+        if (!session.canPlay) {
+            player.stop()
+            return@LaunchedEffect
         }
-        player.prepare()
-        session.preparePlayback(player)
+        failed = false
+        val settings = state.appSettings
+        fun isCurrent(): Boolean {
+            val latest = actions.state.value
+            return latest.screen == TvScreen.Live && latest.liveSelectionId == selectionId &&
+                !latest.liveLoading && session.canPlay
+        }
+        runLiveRecovery(
+            initialIndex = state.liveLineIndex.coerceIn(currentChannel.lines.indices),
+            lineCount = currentChannel.lines.size,
+            autoSwitch = settings.playbackAgentAutoSwitchEnabled,
+            isCurrent = ::isCurrent,
+        ) { index, forceHls, onStable ->
+            actions.updateRecoveredLiveLine(selectionId, index)
+            player.playLiveAttempt(
+                context, currentChannel.lines[index], settings.playbackBufferSettings, forceHls,
+                diagnostics.newLiveAttempt(), onStable,
+            )
+        }
+        if (isCurrent()) failed = true
+    }
+
+    LaunchedEffect(selectionId, state.liveLineIndex, retryId) {
+        channelBadgeVisible = true
         delay(CHANNEL_BADGE_HIDE_DELAY_MS)
         channelBadgeVisible = false
     }
 
-    LaunchedEffect(bufferingCheckNonce, bufferingRequest) {
-        val watchedRequest = bufferingRequest ?: return@LaunchedEffect
-        delay(LIVE_CONTINUOUS_BUFFER_THRESHOLD_MS)
-        if (
-            bufferingRequest == watchedRequest &&
-            latestRequestKey.value == watchedRequest &&
-            player.playbackState == Player.STATE_BUFFERING
-        ) {
-            handleBufferDecision(
-                bufferMonitor.onBuffering(
-                    playWhenReady = player.playWhenReady,
-                    nowMs = System.currentTimeMillis(),
-                ),
-            )
+    LaunchedEffect(channelListVisible, failed, session.interrupted) {
+        if (!channelListVisible) {
+            if (failed && !session.interrupted) retryFocus.requestPlayerControlFocus()
+            else playerFocusRequester.requestPlayerControlFocus()
         }
     }
 
-    LaunchedEffect(player, requestKey) {
-        while (true) {
-            delay(LIVE_PROGRESS_SAMPLE_INTERVAL_MS)
-            if (
-                playbackWatchdog.onSample(
-                    isPlaying = player.isPlaying,
-                    positionMs = player.currentPosition,
-                    nowMs = System.currentTimeMillis(),
-                )
-            ) {
-                switchLiveLineAfterIssue()
-            }
-        }
-    }
-
-    LaunchedEffect(channelListVisible) {
-        if (!channelListVisible) playerFocusRequester.requestPlayerControlFocus()
-    }
-
-    LaunchedEffect(isTelevision, mobileControlsVisible, mobileControlsInteraction, channelListVisible) {
-        if (isTelevision || !mobileControlsVisible || channelListVisible) return@LaunchedEffect
+    LaunchedEffect(isTelevision, mobileControlsVisible, mobileControlsInteraction, channelListVisible, infoOpen) {
+        if (isTelevision || !mobileControlsVisible || channelListVisible || infoOpen) return@LaunchedEffect
         delay(MOBILE_CONTROLS_HIDE_DELAY_MS)
         mobileControlsVisible = false
     }
@@ -397,10 +313,9 @@ private fun LivePlayerScreen(
     LaunchedEffect(channelNumberNonce) {
         if (channelNumberNonce == 0) return@LaunchedEffect
         delay(CHANNEL_NUMBER_COMMIT_DELAY_MS)
-        val requestedChannel = channelNumberInput.toIntOrNull()
+        val requestedChannel = channelNumberInput.toIntOrNull() ?: return@LaunchedEffect
         channelNumberInput = ""
-        val switched = if (requestedChannel == null) false
-            else if (channelListVisible) actions.selectLiveChannelNumber(requestedChannel, latestBrowseSourceId.value)
+        val switched = if (channelListVisible) actions.selectLiveChannelNumber(requestedChannel, latestBrowseSourceId.value)
             else actions.selectLiveChannelNumber(requestedChannel)
         if (!switched) {
             showPrompt("无频道内容")
@@ -446,7 +361,7 @@ private fun LivePlayerScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
-                if (channelListVisible && when (keyCode) {
+                if ((channelListVisible || (failed && !session.interrupted)) && when (keyCode) {
                         AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
                         AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
                         AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER,
@@ -470,7 +385,6 @@ private fun LivePlayerScreen(
                     AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
                     -> {
                         if (session.interrupted) {
-                            player.seekToDefaultPosition()
                             session.play(player)
                         } else showChannelList()
                         true
@@ -534,9 +448,21 @@ private fun LivePlayerScreen(
         )
         if (session.interrupted) {
             ControlButton("继续播放", {
-                player.seekToDefaultPosition()
                 session.play(player)
             }, Modifier.align(Alignment.Center), primary = true)
+        }
+        if (failed && !session.interrupted && !channelListVisible) {
+            Column(
+                Modifier.align(Alignment.Center).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("当前频道播放失败", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ControlButton("重新播放", { retryId++ }, Modifier.focusRequester(retryFocus), primary = true)
+                    ControlButton("选择频道", ::showChannelList)
+                }
+            }
         }
         if (channelBadgeVisible && !channelListVisible && (isTelevision || !mobileControlsVisible)) {
             LiveChannelBadge(
@@ -584,10 +510,12 @@ private fun LivePlayerScreen(
                     }
                 },
                 onClose = if (isTelevision) null else ::closeChannelList,
+                onPlaybackInfo = ::openPlaybackInfo,
+                infoFocus = infoFocus,
                 modifier = channelPanelModifier,
             )
         }
-        if (!isTelevision && mobileControlsVisible && !channelListVisible) {
+        if (!isTelevision && mobileControlsVisible && !channelListVisible && !failed) {
             MobileLiveControls(
                 isPortrait = isPortrait,
                 channelName = currentChannel.name,
@@ -612,6 +540,8 @@ private fun LivePlayerScreen(
                     showMobileControls()
                 },
                 onRefresh = actions::refreshLive,
+                onPlaybackInfo = ::openPlaybackInfo,
+                infoFocus = infoFocus,
                 onOrientation = {
                     activity?.requestedOrientation = if (isPortrait) {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -624,6 +554,12 @@ private fun LivePlayerScreen(
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             )
+        }
+        if (infoOpen) {
+            PlaybackInfoDialog(diagnostics, decoders.mode) {
+                infoOpen = false
+                restoreInfoFocus = true
+            }
         }
         if (promptVisible && promptMessage.isNotBlank()) {
             LivePrompt(
@@ -681,6 +617,8 @@ private fun MobileLiveControls(
     onNextLine: () -> Unit,
     onRefresh: () -> Unit,
     onOrientation: () -> Unit,
+    onPlaybackInfo: () -> Unit,
+    infoFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -693,8 +631,9 @@ private fun MobileLiveControls(
             Box(Modifier.size(6.dp).background(Color(0xFF7AE2BA), CircleShape))
             Text(channelName, Modifier.weight(1f), color = Color.White,
                 style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!isPortrait) Text(lineLabel, color = Color.White.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            if (!isPortrait) Text(lineLabel, Modifier.weight(1f), color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ControlButton("播放信息", onPlaybackInfo, Modifier.focusRequester(infoFocus))
         }
         if (isPortrait) {
             Text(lineLabel, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
@@ -765,11 +704,6 @@ private const val CHANNEL_BADGE_HIDE_DELAY_MS = 2_000L
 private const val CHANNEL_NUMBER_COMMIT_DELAY_MS = 1_000L
 private const val PROMPT_HIDE_DELAY_MS = 1_500L
 private const val MAX_CHANNEL_NUMBER_DIGITS = 4
-private const val LIVE_CONTINUOUS_BUFFER_THRESHOLD_MS = 6_000L
-private const val LIVE_FREQUENT_BUFFER_WINDOW_MS = 60_000L
-private const val LIVE_FREQUENT_BUFFER_COUNT = 3
-private const val LIVE_CUMULATIVE_BUFFER_THRESHOLD_MS = 12_000L
-private const val LIVE_PROGRESS_SAMPLE_INTERVAL_MS = 1_000L
 private const val MOBILE_PORTRAIT_CHANNEL_PANEL_HEIGHT_FRACTION = 0.62f
 private const val TV_CHANNEL_PANEL_WIDTH_FRACTION = 0.367f
 private const val MOBILE_LANDSCAPE_CHANNEL_PANEL_WIDTH_FRACTION = 0.44f

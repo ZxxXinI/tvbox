@@ -36,7 +36,7 @@ internal fun PlaybackBufferSettingsDialog(
     val firstIncreaseFocus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("点播换线等待") },
+        title = { Text("换线等待") },
         text = {
             LaunchedEffect(Unit) { firstIncreaseFocus.requestPlayerControlFocus() }
             Column(
@@ -44,12 +44,12 @@ internal fun PlaybackBufferSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "开启「自动换线」后，应用会按以下时间判断是否尝试备用线路。播放器明确报错时，会直接尝试备用线路。",
+                    "以下设置同时适用于影视点播和电视直播。开启「自动换线」后，应用会按设定时间尝试备用线路。播放器明确报错时，会直接尝试备用线路。",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 BufferTimeRow(
                     title = "首次加载",
-                    description = "开始播放或切到新线路时，等待当前线路加载。到达设定时间后仍未开始播放，就尝试备用线路。",
+                    description = "开始播放、切换频道或切换线路时，等待当前线路加载。达到设定时间后仍未开始播放，就尝试备用线路。",
                     defaultSeconds = defaults.startupSeconds,
                     seconds = draft.startupSeconds,
                     range = PlaybackBufferSettings.STARTUP_RANGE,

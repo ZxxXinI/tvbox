@@ -17,11 +17,12 @@ class PlayerNavigationTest {
         assertEquals(PlayerPanel.None, PlayerPanel.None.parentPanel())
     }
 
-    @Test fun settingsRetainAllFourFeaturesWithoutAddingSpeedOrPlaybackActions() {
-        assertEquals(listOf(PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Episodes, PlayerPanel.Sources), playerSettingsPanels)
-        assertEquals(4, playerSettingsPanels.distinct().size)
-        assertEquals(setOf(PlayerPanel.None, PlayerPanel.Settings, PlayerPanel.Picture, PlayerPanel.Intro,
-            PlayerPanel.Episodes, PlayerPanel.Sources), PlayerPanel.entries.toSet())
+    @Test fun settingsIncludePlaybackInfoAfterSources() {
+        assertEquals(
+            listOf(PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Episodes, PlayerPanel.Sources, PlayerPanel.Info),
+            playerSettingsPanels,
+        )
+        assertEquals(playerSettingsPanels.size, playerSettingsPanels.distinct().size)
     }
 
     @Test fun settingsDrawerMatchesTelevisionChannelPanelWidth() {

@@ -11,6 +11,7 @@ internal data class FongMiLiveSource(
     val channels: List<LiveChannel>,
     val url: String = "",
     val headers: Map<String, String> = emptyMap(),
+    val mimeType: String? = null,
 )
 
 internal fun String.looksLikeTvJson(): Boolean {
@@ -42,11 +43,21 @@ internal fun parseFongMiLiveSources(text: String): List<FongMiLiveSource> {
 private fun JsonObject.toFongMiLiveSource(): FongMiLiveSource {
     val headers = streamHeaders()
     val groups = this["groups"] as? JsonArray
-    return if (groups.isNullOrEmpty()) FongMiLiveSource(emptyList(), string("url"), headers)
-    else FongMiLiveSource(readGroups(groups, headers))
+    val mimeType = liveMimeType()
+    return if (groups.isNullOrEmpty()) FongMiLiveSource(emptyList(), string("url"), headers, mimeType)
+    else FongMiLiveSource(readGroups(groups, headers, mimeType))
 }
 
-private fun readGroups(groups: JsonArray, sourceHeaders: Map<String, String>): List<LiveChannel> = buildList {
+private fun JsonObject.liveMimeType(): String? = when (val format = string("format").substringBefore(';').trim().lowercase()) {
+    "hls", "m3u8", "application/x-mpegurl", "application/vnd.apple.mpegurl", "audio/mpegurl", "audio/x-mpegurl" -> "application/x-mpegURL"
+    else -> format.takeIf { '/' in it }
+}
+
+private fun readGroups(
+    groups: JsonArray,
+    sourceHeaders: Map<String, String>,
+    sourceMimeType: String? = null,
+): List<LiveChannel> = buildList {
     for (group in groups.filterIsInstance<JsonObject>()) {
         val groupName = group.string("name").ifEmpty { "其他" }
         val channels = group["channel"] as? JsonArray ?: continue
@@ -55,9 +66,11 @@ private fun readGroups(groups: JsonArray, sourceHeaders: Map<String, String>): L
             if (name.isEmpty()) continue
             val urls = channel["urls"] as? JsonArray ?: continue
             val headers = sourceHeaders + channel.streamHeaders()
+            val mimeType = channel.liveMimeType() ?: sourceMimeType
             val lines = urls.filterIsInstance<JsonPrimitive>().filter { it.isString }.mapNotNull { entry ->
                 val label = entry.content.substringAfter('$', "").trim()
                 entry.content.substringBefore('$').toLiveStreamLine(name = label, headers = headers)
+                    ?.copy(mimeType = mimeType)
             }
             if (lines.isNotEmpty()) add(LiveChannel(size + 1, groupName, name, lines))
         }

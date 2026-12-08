@@ -156,7 +156,7 @@ class PlaybackBufferMonitor(
     )
 
     companion object {
-        internal fun forVod(settings: PlaybackBufferSettings): PlaybackBufferMonitor {
+        internal fun forPlayback(settings: PlaybackBufferSettings): PlaybackBufferMonitor {
             val thresholds = settings.normalized()
             return PlaybackBufferMonitor(
                 startupBufferThresholdMs = thresholds.startupSeconds * 1_000L,

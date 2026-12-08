@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ import com.tvbox.app.ui.components.DoubanHotPosterCard
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.HistoryItemCard
 import com.tvbox.app.ui.components.LoadingState
+import com.tvbox.app.ui.components.LocalShowShortcutKeyHints
 import com.tvbox.app.ui.components.MoviePosterCard
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.PosterImage
@@ -143,6 +145,9 @@ fun TvBoxApp(
             )
         }
         val picker = state.homeSourcePicker
+        if (state.screen == TvScreen.Home && picker == null && !state.updateDialogVisible) {
+            HomeExitPrompt(Modifier.align(Alignment.BottomCenter))
+        }
         if (picker != null) {
             HomeSourcePicker(
                 picker = picker,
@@ -240,22 +245,25 @@ private fun TvBoxScreen(
     onStartAiVoiceInput: () -> Unit,
 ) {
     holder.SaveableStateProvider(state.screen.name) {
-    when (state.screen) {
-        TvScreen.Home -> HomeScreen(state = state, actions = actions)
-        TvScreen.History -> HistoryScreen(state = state, actions = actions)
-        TvScreen.Search -> SearchScreen(state = state, actions = actions)
-        TvScreen.Detail -> DetailScreen(state = state, actions = actions)
-        TvScreen.Player -> PlayerScreen(state = state, actions = actions)
-        TvScreen.Live -> LiveScreen(state = state, actions = actions)
-        TvScreen.PlatformLive -> PlatformLiveScreen(state = state, actions = actions)
-        TvScreen.Settings -> SettingsScreen(state = state, actions = actions)
-        TvScreen.AiRecommend -> AiRecommendScreen(
-            state = state,
-            actions = actions,
-            onStartVoiceInput = onStartAiVoiceInput,
-        )
+        val showShortcutKeyHints = state.appSettingsLoaded && state.appSettings.showShortcutKeyHints
+        CompositionLocalProvider(LocalShowShortcutKeyHints provides showShortcutKeyHints) {
+            when (state.screen) {
+                TvScreen.Home -> HomeScreen(state = state, actions = actions)
+                TvScreen.History -> HistoryScreen(state = state, actions = actions)
+                TvScreen.Search -> SearchScreen(state = state, actions = actions)
+                TvScreen.Detail -> DetailScreen(state = state, actions = actions)
+                TvScreen.Player -> PlayerScreen(state = state, actions = actions)
+                TvScreen.Live -> LiveScreen(state = state, actions = actions)
+                TvScreen.PlatformLive -> PlatformLiveScreen(state = state, actions = actions)
+                TvScreen.Settings -> SettingsScreen(state = state, actions = actions)
+                TvScreen.AiRecommend -> AiRecommendScreen(
+                    state = state,
+                    actions = actions,
+                    onStartVoiceInput = onStartAiVoiceInput,
+                )
+            }
+        }
     }
-}
 }
 
 @Composable

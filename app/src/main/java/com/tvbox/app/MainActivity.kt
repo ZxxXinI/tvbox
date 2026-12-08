@@ -127,6 +127,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount > 0 && viewModel.state.value.screen == com.tvbox.app.ui.TvScreen.Home
+        ) return true
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             val current = viewModel.state.value
             val mode = current.phoneSearchMode.takeUnless {

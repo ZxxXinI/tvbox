@@ -8,12 +8,14 @@ data class AppSettings(
     val customVideoApiLines: List<CustomVideoApiLine> = emptyList(),
     val theme: TvTheme = TvTheme.Default,
     val fontScale: TvFontScale = TvFontScale.Normal,
+    val showShortcutKeyHints: Boolean = true,
     val aiProviderId: String = AiProviders.default.id,
     val aiModelConfigs: Map<String, AiModelConfig> = emptyMap(),
     val customAiConfig: CustomAiConfig? = null,
     val checkUpdatesOnStartup: Boolean = true,
     val playbackAgentAutoSwitchEnabled: Boolean = true,
     val experimentalAdSkipEnabled: Boolean = true,
+    val videoDecoderMode: VideoDecoderMode = VideoDecoderMode.Auto,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
     val deviceMode: DeviceMode = DeviceMode.Television,
     val defaultIntroSkipSeconds: Int = 0,
@@ -46,6 +48,18 @@ enum class DeviceMode(val storageKey: String, val displayName: String, val descr
     companion object {
         fun fromStorageKey(value: String?): DeviceMode =
             entries.firstOrNull { it.storageKey == value } ?: Television
+    }
+}
+
+enum class VideoDecoderMode(val storageKey: String, val displayName: String, val description: String) {
+    Auto("auto", "自动（推荐）", "由系统和播放器选择适合的解码器"),
+    PreferHardware("prefer_hardware", "优先硬解", "优先使用设备的硬件解码器，降低 CPU 负担"),
+    PreferSoftware("prefer_software", "优先软解", "硬解花屏或黑屏时可尝试，较吃 CPU"),
+    ;
+
+    companion object {
+        fun fromStorageKey(value: String?): VideoDecoderMode =
+            entries.firstOrNull { it.storageKey == value } ?: Auto
     }
 }
 

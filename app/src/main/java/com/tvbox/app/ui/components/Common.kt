@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,8 @@ import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.theme.LocalTvLayout
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
+
+internal val LocalShowShortcutKeyHints = compositionLocalOf { true }
 
 @Composable
 fun AppHeader(
@@ -112,12 +115,12 @@ fun AppHeader(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showShortcutActions) {
-                HeaderActionButton(text = "历史(1)", onClick = onHistory, legacyStyle = true, modifier = firstActionModifier)
-                HeaderActionButton(text = "搜索(2)", onClick = onSearch, legacyStyle = true)
-                HeaderActionButton(text = "推荐(3)", onClick = onAiRecommend, legacyStyle = true)
-                HeaderActionButton(text = "电视(4)", onClick = onLive, legacyStyle = true)
-                HeaderActionButton(text = "直播(5)", onClick = onPlatformLive, legacyStyle = true)
-                HeaderActionButton(text = "设置(6)", onClick = onSettings, legacyStyle = true)
+                HeaderActionButton(text = "历史", onClick = onHistory, legacyStyle = true, shortcutKey = 1, modifier = firstActionModifier)
+                HeaderActionButton(text = "搜索", onClick = onSearch, legacyStyle = true, shortcutKey = 2)
+                HeaderActionButton(text = "推荐", onClick = onAiRecommend, legacyStyle = true, shortcutKey = 3)
+                HeaderActionButton(text = "电视", onClick = onLive, legacyStyle = true, shortcutKey = 4)
+                HeaderActionButton(text = "直播", onClick = onPlatformLive, legacyStyle = true, shortcutKey = 5)
+                HeaderActionButton(text = "设置", onClick = onSettings, legacyStyle = true, shortcutKey = 6)
             } else {
                 HeaderActionButton(text = "搜索", onClick = onSearch, modifier = firstActionModifier)
                 HeaderActionButton(text = "历史", onClick = onHistory)
@@ -267,6 +270,7 @@ private fun HeaderActionButton(
     text: String,
     onClick: () -> Unit,
     legacyStyle: Boolean = false,
+    shortcutKey: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val shape = if (legacyStyle) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
@@ -293,7 +297,7 @@ private fun HeaderActionButton(
         shadowElevation = if (focused) 8.dp else 0.dp,
     ) {
         Text(
-            text = text,
+            text = if (shortcutKey != null && LocalShowShortcutKeyHints.current) "$text($shortcutKey)" else text,
             modifier = Modifier.padding(
                 horizontal = if (legacyStyle) 20.dp else 14.dp,
                 vertical = if (legacyStyle) 10.dp else 8.dp,
@@ -306,9 +310,11 @@ private fun HeaderActionButton(
 }
 
 @Composable
-internal fun ShortcutKeyLabel(number: Int, enabled: Boolean = true) {
+internal fun ShortcutKeyLabel(number: Int, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    if (!LocalShowShortcutKeyHints.current) return
     Text(
         text = number.toString(),
+        modifier = modifier,
         style = MaterialTheme.typography.labelSmall,
         color = TvColors.Accent.copy(alpha = if (enabled) 1f else 0.38f),
         maxLines = 1,
@@ -705,7 +711,12 @@ fun PageSurface(content: @Composable (PaddingValues) -> Unit) {
 }
 
 @Composable
-fun InfoLine(label: String, value: String, modifier: Modifier = Modifier) {
+fun InfoLine(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onOverflow: (Boolean) -> Unit = {},
+) {
     if (value.isBlank()) return
     Row(modifier = modifier.fillMaxWidth()) {
         Text(
@@ -719,6 +730,7 @@ fun InfoLine(label: String, value: String, modifier: Modifier = Modifier) {
             modifier = Modifier.weight(1f),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
+            onTextLayout = { onOverflow(it.hasVisualOverflow) },
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )

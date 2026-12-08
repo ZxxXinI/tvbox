@@ -1,5 +1,23 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-08 10:13 - 视频解码偏好、回退和播放信息
+
+- `AppSettings.kt`、`AppSettingsRepository.kt`、`TvBoxViewModel.kt`、`SettingsScreen.kt` 增加视频解码方式，旧设置缺少字段时默认自动，下次进入播放页生效。
+- `VideoDecoders.kt` 复用 Media3 1.10.1 的候选列表，普通视频按偏好稳定排序并启用初始化回退。音频、安全解码和隧道解码沿用默认顺序。明确的本机视频解码失败沿用既有恢复流程，跳过线路扣分。
+- `PlaybackDiagnostics.kt`、`PlaybackMeasurements.kt`、`PlaybackInfoPanel.kt` 读取当前视频格式、解码器、预缓冲量和丢帧，统计实际再缓冲，媒体或尝试切换时重置。数据在本机展示。
+- `PlayerScreen.kt`、`PlayerControls.kt`、`PlayerNavigation.kt` 和 `PlayerSettingsSidebar.kt` 将播放信息放进点播侧栏。`LiveScreen.kt`、`LiveChannelMenu.kt`、`LivePlayback.kt` 和 `PlatformLiveScreen.kt` 接入两个直播入口，复用原有线路准备、频道面板和房间信息层。
+- `PlaybackMeasurementsTest.kt`、`PlayerNavigationTest.kt` 验证偏好排序、旧配置、再缓冲和丢帧窗口，以及播放信息子页导航。 [主日志](README.md)
+- 203 项单元测试、Release 关键 Lint、签名和 16 KB 对齐校验通过。生成 v1.4.5（10405）签名测试 APK，文件名为 TVBox-v1.4.5-decoder-info-test-release.apk。
+- Android 9 模拟器的独立包验证三个入口。受控 320 × 180 H.264 HLS 样片显示 OMX.google.h264.decoder 软件解码及实际缓冲和丢帧数据，打开和关闭播放信息时继续播放。截图位于 app/build/outputs/decoder-qa。
+- 最终版通过设置保存「优先硬解」后继续播放同一 H.264 样片，实际选用系统标记为硬件解码的 OMX.qcom.video.decoder.avc，面板显示首帧耗时 0.8 秒。手机、1080p 性能对照和真实解码器初始化失败场景仍待真机验收。
+
+## 2026-12-08 08:07 - 展开影视简介和首页二次返回
+
+- `DetailScreen.kt` 和 `components/Common.kt` 为剧情预览保留两至三行空间，检测简介、主演或资料区是否溢出，在右侧固定显示「展开全文」。弹窗展示完整剧情、主演、导演、地区与语言，支持方向键和触摸滚动，关闭后恢复展开按钮焦点。
+- `HomeExitPrompt.kt`、`MainActivity.kt` 和 `TvBoxApp.kt` 在首页首次返回时提示「再按一次退出应用」，两秒内再按一次退出。离开首页、打开模态弹窗或进入后台时清除计时，过滤遥控器返回键的长按重复事件。
+- `PlaybackBufferSettingsDialog.kt`、`SettingsScreen.kt` 将「点播换线等待」改为「换线等待」，注明电视直播和点播共用。 [主日志](README.md)
+- Android 9 模拟器独立验收包验证了默认及影院主题的展开、滚动、关闭后恢复焦点及返回首页。两种主题单按显示提示，长按保持在首页，快速双按退出。影院主题另验证超过 2 秒后再按重新提示。截图位于 app/build/outputs/live-qa-1208/。
+
 ## 2026-12-07 12:13 - 简化点播换线等待
 
 - `PlaybackBufferSettingsDialog.kt` 和 `SettingsScreen.kt` 移除累计缓冲设置。保留首次加载与单次缓冲的调整、保存和恢复默认，并补充启动、重新计时及播放报错的说明。

@@ -1,5 +1,13 @@
 ﻿# 直播源切换与 result.txt 解析 - 2026-08-01
 
+## 2026-12-08 08:07 - 电视直播按每次播放独立检测与重连
+
+- `LiveScreen.kt`、`LivePlayback.kt` 与 `LiveRecovery.kt` 为每次换台、换线和重连单独启动计时，避免连续缓冲缺少新回调时一直转圈。使用点播等待设置，默认首播 10 秒、单次缓冲或进度停滞 15 秒。关闭自动换线后只在当前线路尝试重连。
+- `PlaybackBufferMonitor.kt`、`PlayerScreen.kt` 和设置界面共用同一组时长。电视直播按 1.5 秒首播和 3 秒恢复缓冲目标准备媒体，启用解码器回退。`FongMiLivePlaylist.kt`、`LiveRepository.kt`、`Models.kt`、`LiveParser.kt` 传递媒体类型及各线路请求头。未知容器可回退至 HLS 一次。
+- `TvBoxViewModel.kt` 在用户手动选择时区分新旧任务。每轮按频道线路顺序尝试，全部失败后对最后一条线路间隔 1 秒、3 秒重连，仍失败则显示「重新播放」「选择频道」。后台或音频中断时停止故障检测，手动恢复后重新加载实时节目。
+- `LiveRecoveryTest.kt`、`PlaybackBufferMonitorTest.kt`、`LiveRepositoryTest.kt` 覆盖等待时间、短缓冲、停滞、切线、重试上限、取消和旧频道数据。 [主日志](README.md)
+- Android 9 模拟器受控接口验收中，将首次加载设为 3 秒，卡住的首线路在 3.02 秒后切到无后缀 HLS 并出画，清单和分片均带指定请求头。持续 404 的频道共请求 3 次后显示失败操作。另一频道首次 404 后约 1.2 秒重连成功。请求记录位于 app/build/outputs/live-qa-1208/requests.log。
+
 ## 2026-12-05 09:34 - 电视源支持 M3U 扩展、FongMi JSON 与 GB18030
 
 - `LiveParser.kt` 读取 `#EXTGRP`、`#EXTVLCOPT`、`#EXTHTTP` 与地址末尾的 `|请求头`。`Models.kt`、`LiveScreen.kt` 和 `TvBoxViewModel.kt` 按线路保存、切换并应用请求头。同一地址的不同请求配置可分别作为备用线路。

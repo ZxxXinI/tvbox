@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -381,29 +383,51 @@ private fun PlatformLivePlayerScreen(
         }
         return
     }
+    if (!state.appSettingsLoaded) {
+        LoadingState("正在读取播放设置")
+        return
+    }
     KeepScreenOnWhileVisible()
     FullscreenWhilePlayingPageVisible(LocalActivity.current)
     val stream = state.platformLiveStream?.takeIf { it.channelId == room.id }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val player = remember(stream?.url, stream?.headers) {
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val player = remember(room.id, stream?.activeCandidateIndex, stream?.url, stream?.headers) {
         stream?.let { resolved ->
             val dataSourceFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(20_000)
                 .setDefaultRequestProperties(resolved.headers)
-            ExoPlayer.Builder(context)
+            ExoPlayer.Builder(context, decoders.renderers(context))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .build()
                 .apply { playWhenReady = true }
         }
     }
+    val diagnostics = rememberPlaybackDiagnostics(player, decoders, isLive = true)
     val playerFocusRequester = remember { FocusRequester() }
     val session = rememberPlaybackSession()
     BindPlaybackSession(session, player)
     var playbackError by remember(stream?.url) { mutableStateOf<String?>(null) }
     var playerState by remember(stream?.url) { mutableIntStateOf(Player.STATE_IDLE) }
-    var badgeVisible by remember { mutableStateOf(true) }
+    var badgeVisible by remember(room.id) { mutableStateOf(true) }
+    var infoOpen by remember(room.id) { mutableStateOf(false) }
+    var badgeFocused by remember(room.id) { mutableStateOf(false) }
+    var requestInfoFocus by remember(room.id) { mutableStateOf(false) }
+    val infoFocus = remember { FocusRequester() }
+
+    BackHandler(enabled = badgeVisible && badgeFocused && !infoOpen) {
+        badgeVisible = false
+        playerFocusRequester.requestFocus()
+    }
+
+    LaunchedEffect(badgeVisible, requestInfoFocus) {
+        if (badgeVisible && requestInfoFocus) {
+            infoFocus.requestPlayerControlFocus()
+            requestInfoFocus = false
+        }
+    }
 
     DisposableEffect(player) {
         if (player == null) {
@@ -411,8 +435,9 @@ private fun PlatformLivePlayerScreen(
         } else {
             val listener = object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (!session.canPlay) return
-                    playbackError = error.localizedMessage ?: "平台直播播放失败"
+                    if (!session.canPlay || player.playerError != error) return
+                    playbackError = if (error.isVideoDecoderFailure()) "当前视频解码失败"
+                        else error.localizedMessage ?: "平台直播播放失败"
                     badgeVisible = true
                     actions.recoverPlatformLiveChannel()
                 }
@@ -433,9 +458,14 @@ private fun PlatformLivePlayerScreen(
         if (player == null || stream == null) return@LaunchedEffect
         playbackError = null
         badgeVisible = true
-        player.setMediaItem(MediaItem.fromUri(stream.url))
+        val mediaId = diagnostics?.newLiveAttempt().orEmpty()
+        player.setMediaItem(MediaItem.Builder().setMediaId(mediaId).setUri(stream.url).build())
         player.prepare()
         session.preparePlayback(player)
+    }
+
+    LaunchedEffect(player, badgeVisible, badgeFocused, infoOpen, requestInfoFocus) {
+        if (player == null || !badgeVisible || badgeFocused || infoOpen || requestInfoFocus) return@LaunchedEffect
         delay(PLATFORM_LIVE_BADGE_HIDE_DELAY_MS)
         badgeVisible = false
     }
@@ -455,13 +485,14 @@ private fun PlatformLivePlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) { playerFocusRequester.requestFocus() }
+    LaunchedEffect(room.id) { playerFocusRequester.requestFocus() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
+            .pointerInput(room.id) { detectTapGestures { badgeVisible = true } }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
@@ -477,10 +508,15 @@ private fun PlatformLivePlayerScreen(
                     AndroidKeyEvent.KEYCODE_ENTER,
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                     -> {
+                        val confirm = event.nativeKeyEvent.keyCode != AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        if (confirm && badgeFocused && !session.interrupted && state.platformLiveError == null) {
+                            return@onPreviewKeyEvent false
+                        }
                         if (session.interrupted && player != null) {
                             session.play(player)
                             actions.reconnectPlatformLiveChannel()
                         } else if (state.platformLiveError != null) actions.reconnectPlatformLiveChannel()
+                        else if (confirm) requestInfoFocus = true
                         badgeVisible = true
                         true
                     }
@@ -516,10 +552,19 @@ private fun PlatformLivePlayerScreen(
                 room = room,
                 stream = stream,
                 error = state.platformLiveError ?: playbackError,
+                onPlaybackInfo = { infoOpen = true },
+                infoModifier = Modifier.focusRequester(infoFocus).onFocusChanged { badgeFocused = it.hasFocus },
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(28.dp),
             )
+        }
+        if (infoOpen) {
+            PlaybackInfoDialog(diagnostics, decoders.mode) {
+                infoOpen = false
+                badgeVisible = true
+                requestInfoFocus = true
+            }
         }
         if (state.platformLiveResolving) {
             Column(
@@ -539,6 +584,8 @@ private fun PlatformLivePlayerBadge(
     room: PlatformLiveRoom,
     stream: ResolvedPlatformLiveStream?,
     error: String?,
+    onPlaybackInfo: () -> Unit,
+    infoModifier: Modifier,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -573,6 +620,7 @@ private fun PlatformLivePlayerBadge(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        ControlButton("播放信息", onPlaybackInfo, infoModifier.padding(top = 4.dp))
     }
 }
 

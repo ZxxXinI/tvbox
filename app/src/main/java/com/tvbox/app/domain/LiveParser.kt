@@ -79,7 +79,7 @@ private fun parseTxtLiveChannels(raw: String): List<LiveChannel> {
 }
 
 private fun parseM3uLiveChannels(raw: String): List<LiveChannel> {
-    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<Pair<String, Map<String, String>>, LiveChannelLine>>()
+    val channels = linkedMapOf<LiveChannelKey, LinkedHashMap<LiveStreamRequest, LiveChannelLine>>()
     var pendingChannel: M3uChannelMetadata? = null
     var legacyGroups = emptyList<String>()
     val headers = linkedMapOf<String, String>()

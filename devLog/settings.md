@@ -1,5 +1,13 @@
 ﻿# Settings - 2026-06-28
 
+## 2026-12-08 08:50 - 全局数字快捷键提示开关
+
+- `AppSettings.kt`、`AppSettingsRepository.kt` 和 `TvBoxViewModel.kt` 保存本机的快捷键提示开关。旧设置缺少该字段时读取为开启，复用现有串行写入流程。
+- `SettingsScreen.kt` 在「设备与外观」增加「快捷键提示」开关，复用已有设置行和遥控器操作。
+- `TvBoxApp.kt`、`components/Common.kt` 和 `PlayerControls.kt` 让首页及播放页共用同一个显示设置。关闭时数字和预留间距一起移除，数字键仍按原逻辑响应。启动阶段等待设置读取后再显示提示，以免出现已经关闭的数字。
+- 199 项单元测试、Release 构建、APK 签名与 16 KB 对齐校验通过。已在生成的 APK 中确认新设置字段。
+- [返回主日志](README.md)
+
 ## 2026-11-28 08:03 - 关于页添加开源项目入口
 
 - `app/src/main/java/com/tvbox/app/ui/SettingsScreen.kt` 在 QQ 群下方添加「开源项目」，方便用户前往源码仓库。地址可换行，入口沿用设置行的遥控器焦点样式。

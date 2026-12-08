@@ -1,16 +1,16 @@
 ﻿package com.tvbox.app.ui
 
 internal enum class PlayerPanel {
-    None, Settings, Episodes, Sources, Picture, Intro;
+    None, Settings, Episodes, Sources, Picture, Intro, Info;
 
     fun parentPanel(): PlayerPanel = when (this) {
-        Episodes, Sources, Picture, Intro -> Settings
+        Episodes, Sources, Picture, Intro, Info -> Settings
         Settings, None -> None
     }
 }
 
 internal val playerSettingsPanels = listOf(
-    PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Episodes, PlayerPanel.Sources,
+    PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Episodes, PlayerPanel.Sources, PlayerPanel.Info,
 )
 
 internal fun playerSettingsWidthDp(availableWidthDp: Int): Float {
