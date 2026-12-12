@@ -176,7 +176,7 @@ private fun LivePlayerScreen(
     val initialRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.ffmpegAudioEnabled) }
     val player = remember(context) { createLivePlayer(context, decoders) }
     val diagnostics = requireNotNull(rememberPlaybackDiagnostics(player, decoders, isLive = true))
     val playerFocusRequester = remember { FocusRequester() }

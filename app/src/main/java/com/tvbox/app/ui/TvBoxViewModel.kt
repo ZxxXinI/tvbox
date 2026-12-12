@@ -1171,6 +1171,12 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateFfmpegAudio(enabled: Boolean) {
+        val settings = _state.value.appSettings.copy(ffmpegAudioEnabled = enabled)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updateVideoDecoderMode(mode: VideoDecoderMode) {
         val current = _state.value
         if (!current.appSettingsLoaded || current.appSettings.videoDecoderMode == mode) return

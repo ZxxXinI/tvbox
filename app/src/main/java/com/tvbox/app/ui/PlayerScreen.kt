@@ -111,7 +111,7 @@ fun PlayerScreen(
     val initialScreenBrightness = remember(activity) {
         activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.ffmpegAudioEnabled) }
     val player = remember {
         ExoPlayer.Builder(context, decoders.renderers(context)).build().apply {
             playWhenReady = true

@@ -16,6 +16,7 @@ data class AppSettings(
     val playbackAgentAutoSwitchEnabled: Boolean = true,
     val experimentalAdSkipEnabled: Boolean = true,
     val videoDecoderMode: VideoDecoderMode = VideoDecoderMode.Auto,
+    val ffmpegAudioEnabled: Boolean = true,
     val videoScaleMode: VideoScaleMode = VideoScaleMode.Fit,
     val deviceMode: DeviceMode = DeviceMode.Television,
     val defaultIntroSkipSeconds: Int = 0,
