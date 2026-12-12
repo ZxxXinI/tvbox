@@ -24,6 +24,8 @@ internal data class PlaybackInfo(
     val format: Format?,
     val videoAbsent: Boolean,
     val decoderName: String?,
+    val audioMime: String?,
+    val audioDecoderName: String?,
     val decoderType: VideoDecoderType,
     val status: String,
     val bufferedMs: Long?,
@@ -45,6 +47,7 @@ internal class PlaybackDiagnostics(
     private var rebuffer = RebufferMeasurements()
     private var mediaId: String? = null
     private var decoderName: String? = null
+    private var audioDecoderName: String? = null
     private var decoderMime: String? = null
     private var format: Format? = null
     private var firstFrame = false
@@ -76,6 +79,7 @@ internal class PlaybackDiagnostics(
 
     fun beginAttempt(newMediaId: String?) {
         mediaId = newMediaId
+        audioDecoderName = null
         format = null
         seenTracks = false
         firstFrame = false
@@ -100,6 +104,19 @@ internal class PlaybackDiagnostics(
             (mediaPeriodId == null || currentMediaPeriodId == null || mediaPeriodId == currentMediaPeriodId) &&
             timeline.getWindow(windowIndex, timelineWindow).mediaItem.mediaId == mediaId &&
             player.currentMediaItem?.mediaId == mediaId
+
+    override fun onAudioDecoderInitialized(
+        eventTime: AnalyticsListener.EventTime,
+        decoderName: String,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long,
+    ) {
+        if (eventTime.matches()) audioDecoderName = decoderName
+    }
+
+    override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+        if (eventTime.matches() && audioDecoderName == decoderName) audioDecoderName = null
+    }
 
     override fun onVideoInputFormatChanged(
         eventTime: AnalyticsListener.EventTime,
@@ -245,6 +262,8 @@ internal class PlaybackDiagnostics(
             format = currentFormat,
             videoAbsent = hasMedia && seenTracks && !player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO),
             decoderName = name,
+            audioMime = player.audioFormat?.sampleMimeType.takeIf { hasMedia },
+            audioDecoderName = audioDecoderName.takeIf { hasMedia && player.audioFormat != null },
             decoderType = name?.let { decoders.typeOf(currentFormat?.sampleMimeType, it) } ?: VideoDecoderType.Unknown,
             status = when {
                 !hasMedia -> "等待播放"

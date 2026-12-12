@@ -391,7 +391,7 @@ private fun PlatformLivePlayerScreen(
     FullscreenWhilePlayingPageVisible(LocalActivity.current)
     val stream = state.platformLiveStream?.takeIf { it.channelId == room.id }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.ffmpegAudioEnabled) }
     val player = remember(room.id, stream?.activeCandidateIndex, stream?.url, stream?.headers) {
         stream?.let { resolved ->
             val dataSourceFactory = DefaultHttpDataSource.Factory()

@@ -99,6 +99,16 @@ internal fun PlaybackInfoContent(
         if (snapshot?.videoAbsent == true) Text("暂无视频轨", style = MaterialTheme.typography.bodyMedium)
         PlaybackInfoRow("视频分辨率", resolution)
         PlaybackInfoRow("视频编码", codec)
+        PlaybackInfoRow("音频编码", when (val mime = snapshot?.audioMime) {
+            MimeTypes.AUDIO_MPEG_L2 -> "MP2"
+            MimeTypes.AUDIO_MPEG_L1 -> "MP1"
+            MimeTypes.AUDIO_MPEG -> "MPEG Audio"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_AC3 -> "AC-3"
+            MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+            else -> mime
+        })
+        PlaybackInfoRow("音频解码器", snapshot?.audioDecoderName)
         PlaybackInfoRow("片源帧率", format?.frameRate?.takeIf { it.isFinite() && it > 0f }?.let {
             if (it == it.roundToInt().toFloat()) "${it.roundToInt()} fps" else "${decimal(it.toDouble(), 2)} fps"
         })

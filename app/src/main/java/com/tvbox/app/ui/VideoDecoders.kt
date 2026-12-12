@@ -22,12 +22,12 @@ internal fun <T> List<T>.prioritizeDecoders(mode: VideoDecoderMode, typeOf: (T) 
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class VideoDecoders(val mode: VideoDecoderMode) {
+internal class VideoDecoders(val mode: VideoDecoderMode, private val ffmpegAudioEnabled: Boolean = true) {
     private data class CodecKey(val mime: String, val name: String)
     private val knownTypes = ConcurrentHashMap<CodecKey, VideoDecoderType>()
 
     fun renderers(context: Context): DefaultRenderersFactory =
-        DefaultRenderersFactory(context).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
+        AudioRenderersFactory(context, ffmpegAudioEnabled).setEnableDecoderFallback(true).setMediaCodecSelector { mime, secure, tunneling ->
             val candidates = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
             if (!MimeTypes.isVideo(mime)) {
                 candidates
