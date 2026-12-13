@@ -1,5 +1,9 @@
 ﻿# TVBox AI Dev Log
 
+### 2026-12-13 08:29 - TVBox v1.4.7 双平台发布
+
+- GitHub 与 Gitee 发布用户审核的 v1.4.7 简介和同一套附件。签名 APK 已匿名下载核验，两端 OTA 均读到 10407。 [发布日志](release.md)
+
 ### 2026-12-13 08:05 - TVBox v1.4.7 候审
 
 - 生成包含轻量 MP2 软解和频道稳定线路记忆的签名 Release APK，版本码为 10407。README 列出 PR #11 作者 cstcood 的问题定位与验证贡献。 [发布日志](release.md)
