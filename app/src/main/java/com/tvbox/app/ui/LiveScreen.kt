@@ -176,7 +176,9 @@ private fun LivePlayerScreen(
     val initialRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember {
+        VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.mp2AudioEnabled)
+    }
     val player = remember(context) { createLivePlayer(context, decoders) }
     val diagnostics = requireNotNull(rememberPlaybackDiagnostics(player, decoders, isLive = true))
     val playerFocusRequester = remember { FocusRequester() }
@@ -285,7 +287,13 @@ private fun LivePlayerScreen(
             actions.updateRecoveredLiveLine(selectionId, index)
             player.playLiveAttempt(
                 context, currentChannel.lines[index], settings.playbackBufferSettings, forceHls,
-                diagnostics.newLiveAttempt(), onStable,
+                diagnostics.newLiveAttempt(), decoders.mp2,
+                onStable = {
+                    if (isCurrent()) {
+                        onStable()
+                        actions.rememberStableLiveLine(selectionId, index)
+                    }
+                },
             )
         }
         if (isCurrent()) failed = true

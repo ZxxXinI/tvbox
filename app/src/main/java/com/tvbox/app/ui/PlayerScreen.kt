@@ -111,7 +111,9 @@ fun PlayerScreen(
     val initialScreenBrightness = remember(activity) {
         activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember {
+        VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.mp2AudioEnabled)
+    }
     val player = remember {
         ExoPlayer.Builder(context, decoders.renderers(context)).build().apply {
             playWhenReady = true
@@ -318,6 +320,7 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (player.playerError != error) return
+                if (session.canPlay && isCurrentPlayback() && decoders.mp2.retryWithSystem(player, error)) return
                 val decoderFailure = error.isVideoDecoderFailure()
                 val message = if (decoderFailure) "当前视频解码失败" else error.localizedMessage ?: "播放失败"
                 handlePlaybackIssue(
@@ -369,6 +372,7 @@ fun PlayerScreen(
                     ?.episodes
                     .orEmpty()
                 if (episodeIndex in episodes.indices && episodeIndex != currentState.playerEpisodeIndex) {
+                    decoders.mp2.startStream()
                     resumeAnchor.update(player.currentPosition)
                     readyHistoryMediaId = null
                     readyHistoryDurationMs = 0L
@@ -466,6 +470,7 @@ fun PlayerScreen(
         bufferingPlaybackKey = null
         bufferMonitor.onMediaChanged()
         attemptTracker.onPlaybackChanged(state.currentPlaybackKey())
+        decoders.mp2.startStream()
         diagnostics.beginAttempt(state.currentPlaybackKey())
         player.setMediaSources(
             playbackSources.map { it.source },

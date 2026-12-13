@@ -391,7 +391,9 @@ private fun PlatformLivePlayerScreen(
     FullscreenWhilePlayingPageVisible(LocalActivity.current)
     val stream = state.platformLiveStream?.takeIf { it.channelId == room.id }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val decoders = remember { VideoDecoders(state.appSettings.videoDecoderMode) }
+    val decoders = remember {
+        VideoDecoders(state.appSettings.videoDecoderMode, state.appSettings.mp2AudioEnabled)
+    }
     val player = remember(room.id, stream?.activeCandidateIndex, stream?.url, stream?.headers) {
         stream?.let { resolved ->
             val dataSourceFactory = DefaultHttpDataSource.Factory()
@@ -436,6 +438,7 @@ private fun PlatformLivePlayerScreen(
             val listener = object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     if (!session.canPlay || player.playerError != error) return
+                    if (decoders.mp2.retryWithSystem(player, error)) return
                     playbackError = if (error.isVideoDecoderFailure()) "当前视频解码失败"
                         else error.localizedMessage ?: "平台直播播放失败"
                     badgeVisible = true
@@ -458,6 +461,7 @@ private fun PlatformLivePlayerScreen(
         if (player == null || stream == null) return@LaunchedEffect
         playbackError = null
         badgeVisible = true
+        decoders.mp2.startStream()
         val mediaId = diagnostics?.newLiveAttempt().orEmpty()
         player.setMediaItem(MediaItem.Builder().setMediaId(mediaId).setUri(stream.url).build())
         player.prepare()

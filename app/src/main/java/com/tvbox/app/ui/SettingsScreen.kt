@@ -236,6 +236,13 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                             editor = SettingsEditor.Decoder
                         }
                         SettingsDivider()
+                        SettingsSwitchRow(
+                            "MP2 音频软解",
+                            settings.mp2AudioEnabled,
+                            actions::updateMp2Audio,
+                            enabled = state.appSettingsLoaded,
+                        )
+                        SettingsDivider()
                         SettingsRow("线路质量统计", "查看") { editor = SettingsEditor.Statistics }
                     }
                     SettingsGroup("关于") {

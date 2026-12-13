@@ -1,3 +1,6 @@
+# JNI entry points in mp2_jni.c use this class and these method names.
+-keep class com.tvbox.app.ui.Mp2Native { native <methods>; }
+
 # Keep Retrofit service method signatures and annotations for runtime request creation.
 -keepattributes Signature,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault
 

@@ -55,6 +55,7 @@ internal suspend fun ExoPlayer.playLiveAttempt(
     settings: PlaybackBufferSettings,
     forceHls: Boolean,
     mediaId: String,
+    mp2: Mp2Audio,
     onStable: () -> Unit,
 ): LiveFailure {
     val mime = if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType
@@ -87,6 +88,7 @@ internal suspend fun ExoPlayer.playLiveAttempt(
     monitor.onBuffering(true, SystemClock.elapsedRealtime())
     addListener(listener)
     try {
+        mp2.startStream()
         setMediaSource(mediaSource)
         prepare()
         play()
@@ -94,6 +96,13 @@ internal suspend fun ExoPlayer.playLiveAttempt(
             val now = SystemClock.elapsedRealtime()
             val error = playerError
             if (error != null) {
+                if (mp2.retryWithSystem(this, error)) {
+                    monitor.onMediaChanged()
+                    monitor.onBuffering(true, now)
+                    watchdog.onPaused()
+                    stableSince = null
+                    continue
+                }
                 val unknown = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 val hls = mime == MimeTypes.APPLICATION_M3U8 ||

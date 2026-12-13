@@ -1,5 +1,14 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-12 22:08 - 轻量 MP2 音频软解
+
+- [Issue #10](https://github.com/ZxxXinI/tvbox/issues/10) 记录了 HLS 画面正常、MP2 音轨无声的反馈。感谢 cstcood 在 [PR #11](https://github.com/ZxxXinI/tvbox/pull/11) 中提供的定位、验证方法和测试素材。
+- `app/src/main/cpp/minimp3.h` 引入上游 [601b520](https://github.com/lieff/minimp3/tree/601b520ca4cb72937a11bfb8e257d27d0205d895) 的 CC0-1.0 源码。`mp2_jni.c` 校验帧头和缓冲区容量，输出 16 位 PCM。`CMakeLists.txt`、`app/build.gradle.kts`、`app/proguard-rules.pro`、`.gitignore` 和 `README.md` 配置原生构建、JNI 保留规则和构建环境。
+- `Mp2AudioRenderer.kt`、`Mp2Decoder.kt` 和 `VideoDecoders.kt` 只接管已识别的单声道或双声道非加密 MP2。加载失败保留系统解码，软解运行时出错后在当前媒体上尝试一次系统路径。`LivePlayback.kt`、`LiveScreen.kt`、`PlayerScreen.kt` 和 `PlatformLiveScreen.kt` 接入同一策略。
+- `AppSettings.kt`、`AppSettingsRepository.kt`、`TvBoxViewModel.kt` 和 `SettingsScreen.kt` 保存「MP2 音频软解」，默认开启，重新进入播放页生效。`PlaybackDiagnostics.kt` 和 `PlaybackInfoPanel.kt` 显示音轨编码、实际解码器或不支持状态。
+- `Mp2AudioTest.kt` 验证开关和格式选择。Android 16 x86_64 独立模拟器使用 PR 中的合成 HLS 样片，开启后检测到 minimp3 输出 191,232 个 PCM 采样值，峰值 3,116。关闭后设备缺少 MP2 解码器，播放信息仍可识别 MP2。两组 AAC 均由系统解码。模拟软解故障后切回系统路径，设备缺少 MP2 解码器时画面继续但音频仍不可用。 [主日志](README.md)
+- 208 项单元测试、Release 关键 Lint、签名比对和 16 KB 对齐校验通过。四种 ABI 的原生库共 108,820 字节。签名测试包 TVBox-v1.4.6-mp2-audio-test-release.apk 共 5,610,128 字节，比 v1.4.6 正式包增加 148,885 字节。本次尚未验证实体 ARM 电视盒子外放。
+
 ## 2026-12-08 10:13 - 视频解码偏好、回退和播放信息
 
 - `AppSettings.kt`、`AppSettingsRepository.kt`、`TvBoxViewModel.kt`、`SettingsScreen.kt` 增加视频解码方式，旧设置缺少字段时默认自动，下次进入播放页生效。

@@ -1,5 +1,13 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-13 08:05 - TVBox v1.4.7 候审
+
+- `app/build.gradle.kts` 和 `README.md` 同步到 1.4.7（10407）。README 新增「贡献者 / Contributors」，注明 cstcood 在 [PR #11](https://github.com/ZxxXinI/tvbox/pull/11) 提供的定位与验证资料。MP2 解码沿用本项目的 minimp3 集成。
+- 208 项单元测试通过。签名 Release APK 的证书与 v1.4.6 正式版一致，版本、Android 9 最低要求、四种 ABI 的 MP2 原生库及 16 KB 对齐均已核验。
+- Release 的关键 Lint 检查通过。全量 Lint 报告 5 项沿用自 v1.4.6 的问题，涉及更新通知权限、按键分发 API 和 VP9 常量的 Media3 标记。
+- APK 路径为 `app/build/outputs/tvbox-release/v1.4.7/TVBox-v1.4.7.apk`，共 5,610,128 字节。SHA-256 为 `a06a047d639d2969330e9ba9303f08b72ef7db75cbd38ee15e8edff006572670`。
+- 发行简介在同目录 `release-notes.md`，待用户确认。公开发行和 OTA 仍为 v1.4.6。 [主日志](README.md)
+
 ## 2026-12-08 16:50 - TVBox v1.4.6 双平台正式发布与 OTA
 
 - GitHub 与 Gitee 的 v1.4.6 标签均指向源码 `14df6d7`。版本码为 10406，203 项单元测试、关键 Lint、签名 Release 构建、证书比对和 16 KB 对齐校验通过。
