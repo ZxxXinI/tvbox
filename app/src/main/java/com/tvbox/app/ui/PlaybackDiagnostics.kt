@@ -10,6 +10,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -26,6 +27,7 @@ internal data class PlaybackInfo(
     val decoderName: String?,
     val audioMime: String?,
     val audioDecoderName: String?,
+    val audioUnsupported: Boolean,
     val decoderType: VideoDecoderType,
     val status: String,
     val bufferedMs: Long?,
@@ -48,6 +50,7 @@ internal class PlaybackDiagnostics(
     private var mediaId: String? = null
     private var decoderName: String? = null
     private var audioDecoderName: String? = null
+    private var audioCounters: DecoderCounters? = null
     private var decoderMime: String? = null
     private var format: Format? = null
     private var firstFrame = false
@@ -79,7 +82,6 @@ internal class PlaybackDiagnostics(
 
     fun beginAttempt(newMediaId: String?) {
         mediaId = newMediaId
-        audioDecoderName = null
         format = null
         seenTracks = false
         firstFrame = false
@@ -111,11 +113,20 @@ internal class PlaybackDiagnostics(
         initializedTimestampMs: Long,
         initializationDurationMs: Long,
     ) {
-        if (eventTime.matches()) audioDecoderName = decoderName
+        if (!eventTime.matches()) return
+        audioDecoderName = decoderName
+        audioCounters = player.audioDecoderCounters
     }
 
     override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
         if (eventTime.matches() && audioDecoderName == decoderName) audioDecoderName = null
+    }
+
+    override fun onAudioDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {
+        if (audioCounters === decoderCounters) {
+            audioDecoderName = null
+            audioCounters = null
+        }
     }
 
     override fun onVideoInputFormatChanged(
@@ -246,6 +257,15 @@ internal class PlaybackDiagnostics(
     fun snapshot(): PlaybackInfo {
         val hasMedia = !closed && mediaId != null && player.currentMediaItem?.mediaId == mediaId
         val currentFormat = format.takeIf { hasMedia }
+        val tracks = if (hasMedia) player.currentTracks else Tracks.EMPTY
+        val audioSelected = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        val audioUnsupported = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+        val audioMime = if (audioSelected) player.audioFormat?.sampleMimeType else {
+            // A missing decoder leaves audioFormat null. Report the stream's encoding when unambiguous.
+            tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                .flatMap { group -> (0 until group.length).map { group.getTrackFormat(it).sampleMimeType } }
+                .distinct().singleOrNull()
+        }
         val name = decoderName.takeIf {
             currentFormat != null && (initializedThisAttempt || firstFrame && decoderMime == currentFormat.sampleMimeType)
         }
@@ -262,8 +282,11 @@ internal class PlaybackDiagnostics(
             format = currentFormat,
             videoAbsent = hasMedia && seenTracks && !player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO),
             decoderName = name,
-            audioMime = player.audioFormat?.sampleMimeType.takeIf { hasMedia },
-            audioDecoderName = audioDecoderName.takeIf { hasMedia && player.audioFormat != null },
+            audioMime = audioMime,
+            audioDecoderName = audioDecoderName.takeIf {
+                audioSelected && audioCounters != null && audioCounters === player.audioDecoderCounters
+            },
+            audioUnsupported = audioUnsupported,
             decoderType = name?.let { decoders.typeOf(currentFormat?.sampleMimeType, it) } ?: VideoDecoderType.Unknown,
             status = when {
                 !hasMedia -> "等待播放"

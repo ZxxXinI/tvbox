@@ -236,12 +236,11 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                             editor = SettingsEditor.Decoder
                         }
                         SettingsDivider()
-                        SettingsSwitchRow("MP2 音频软解", settings.ffmpegAudioEnabled, actions::updateFfmpegAudio,
-                            enabled = state.appSettingsLoaded)
-                        Text(
-                            "重新进入播放页后生效。开启后优先用 FFmpeg 解码 MPEG 音频，AAC 仍优先使用系统解码。",
-                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.bodySmall,
+                        SettingsSwitchRow(
+                            "MP2 音频软解",
+                            settings.mp2AudioEnabled,
+                            actions::updateMp2Audio,
+                            enabled = state.appSettingsLoaded,
                         )
                         SettingsDivider()
                         SettingsRow("线路质量统计", "查看") { editor = SettingsEditor.Statistics }

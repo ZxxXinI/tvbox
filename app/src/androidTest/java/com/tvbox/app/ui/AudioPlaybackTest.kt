@@ -31,14 +31,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioPlaybackTest {
-    @Test fun mp2IsAudibleThroughFfmpeg() {
-        play("mp2", enabled = true, ffmpeg = true)
-    }
+    @Test fun mp2ProducesPcmThroughMinimp3() = play("mp2", enabled = true)
 
-    @Test fun aacKeepsSystemDecoder() = play("aac", enabled = true, ffmpeg = false)
-    @Test fun disabledExtensionKeepsAacPlayback() = play("aac", enabled = false, ffmpeg = false)
+    @Test fun aacKeepsSystemDecoder() = play("aac", enabled = true)
+    @Test fun disabledMp2DecoderKeepsAacPlayback() = play("aac", enabled = false)
 
-    private fun play(codec: String, enabled: Boolean, ffmpeg: Boolean) {
+    private fun play(codec: String, enabled: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val segment = File(context.cacheDir, "$codec.ts")
@@ -65,7 +63,7 @@ class AudioPlaybackTest {
         }
         lateinit var player: ExoPlayer
         instrumentation.runOnMainSync {
-            val factory = object : AudioRenderersFactory(context, enabled) {
+            val factory = object : PlaybackRenderersFactory(context, Mp2Audio(enabled)) {
                 override fun buildAudioSink(
                     context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean,
                 ): AudioSink = DefaultAudioSink.Builder(context)
@@ -112,7 +110,7 @@ class AudioPlaybackTest {
         val result = "$codec mime=$audioMime enabled=$enabled decoder=$decoder samples=$samples peak=$peak"
         Log.i("AudioTest", result)
         assertTrue(result, audioMime == (if (codec == "mp2") MimeTypes.AUDIO_MPEG_L2 else MimeTypes.AUDIO_AAC))
-        assertTrue(result, decoder.isNotBlank() && decoder.contains("ffmpeg", true) == ffmpeg)
+        assertTrue(result, decoder.isNotBlank() && (decoder == "minimp3 (MP2)") == (codec == "mp2"))
         assertTrue(result, samples > 48000 && peak > 100)
     }
 }

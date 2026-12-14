@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
 import com.tvbox.app.data.DefaultAppUpdateRepository
 import com.tvbox.app.data.videoSourceCatalogRepository
+import com.tvbox.app.data.LiveLinePreferences
 import com.tvbox.app.data.LocalTvSourceFileReader
 import com.tvbox.app.data.DefaultDoubanHotRepository
 import com.tvbox.app.data.DefaultMovieRepository
@@ -465,6 +466,7 @@ private class TvBoxViewModelFactory(
             videoSourceCatalogRepository = videoSourceCatalogRepository(activity.applicationContext),
             appSettingsRepository = SharedAppSettingsRepository(activity.applicationContext),
             playbackHealthRepository = SharedPlaybackHealthRepository(activity.applicationContext),
+            liveLinePreferences = LiveLinePreferences(activity.applicationContext),
             historyRepository = SharedHistoryRepository(activity.applicationContext),
             platformLiveFavoritesRepository = SharedPlatformLiveFavoritesRepository(activity.applicationContext),
             localTvFileReader = LocalTvSourceFileReader(activity.applicationContext)::read,

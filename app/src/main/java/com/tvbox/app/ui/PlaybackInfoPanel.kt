@@ -99,16 +99,6 @@ internal fun PlaybackInfoContent(
         if (snapshot?.videoAbsent == true) Text("暂无视频轨", style = MaterialTheme.typography.bodyMedium)
         PlaybackInfoRow("视频分辨率", resolution)
         PlaybackInfoRow("视频编码", codec)
-        PlaybackInfoRow("音频编码", when (val mime = snapshot?.audioMime) {
-            MimeTypes.AUDIO_MPEG_L2 -> "MP2"
-            MimeTypes.AUDIO_MPEG_L1 -> "MP1"
-            MimeTypes.AUDIO_MPEG -> "MPEG Audio"
-            MimeTypes.AUDIO_AAC -> "AAC"
-            MimeTypes.AUDIO_AC3 -> "AC-3"
-            MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
-            else -> mime
-        })
-        PlaybackInfoRow("音频解码器", snapshot?.audioDecoderName)
         PlaybackInfoRow("片源帧率", format?.frameRate?.takeIf { it.isFinite() && it > 0f }?.let {
             if (it == it.roundToInt().toFloat()) "${it.roundToInt()} fps" else "${decimal(it.toDouble(), 2)} fps"
         })
@@ -120,11 +110,28 @@ internal fun PlaybackInfoContent(
             else -> if (snapshot?.decoderName != null) "未知" else null
         })
         if (snapshot?.decoderName != null) {
-            Text("解码器", style = MaterialTheme.typography.labelMedium)
+            Text("视频解码器", style = MaterialTheme.typography.labelMedium)
             Text(snapshot.decoderName, style = MaterialTheme.typography.bodyMedium)
             val anotherType = (snapshot.mode == VideoDecoderMode.PreferHardware && decoderType == VideoDecoderType.Software) ||
                 (snapshot.mode == VideoDecoderMode.PreferSoftware && decoderType == VideoDecoderType.Hardware)
             if (anotherType) Text("当前使用其他可用解码器", style = MaterialTheme.typography.bodySmall)
+        }
+        val audioCodec = when (val mime = snapshot?.audioMime) {
+            MimeTypes.AUDIO_MPEG_L2 -> "MP2"
+            MimeTypes.AUDIO_MPEG_L1 -> "MP1"
+            MimeTypes.AUDIO_MPEG -> "MPEG Audio"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_AC3 -> "AC-3"
+            MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            else -> mime
+        }
+        PlaybackInfoRow("音频编码", audioCodec)
+        if (snapshot?.audioUnsupported == true) {
+            PlaybackInfoRow("音频解码器", "无可用解码器")
+        } else if (audioCodec != null) {
+            Text("音频解码器", style = MaterialTheme.typography.labelMedium)
+            Text(snapshot?.audioDecoderName ?: "—", style = MaterialTheme.typography.bodyMedium)
         }
         PlaybackInfoRow("播放状态", snapshot?.status ?: "等待播放")
         PlaybackInfoRow("已缓冲", snapshot?.bufferedMs?.let(::seconds))

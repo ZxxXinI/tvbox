@@ -9,10 +9,10 @@
 ## 同步发布附件
 
 - 发布 APK、更新清单或其他附件时，将同一份文件上传到 GitHub 和 Gitee 上对应版本的发行版。
-- Gitee 网页附件可使用 `playwright-cli` 技能上传。复用名为 `tvbox-gitee` 的 Edge 持久会话，在 Gitee 的发行版页面选择对应版本和附件文件。
+- Gitee 网页附件可使用 `playwright-cli` 技能上传。统一复用名为 `ZAI` 的 Edge 持久会话，在 Gitee 的发行版页面选择对应版本和附件文件。
 
 ```powershell
-playwright-cli -s=tvbox-gitee open https://gitee.com/zhen-xin/tv-box/releases --headed --persistent --browser=msedge
+playwright-cli -s=ZAI open https://gitee.com/zhen-xin/tv-box/releases --headed --persistent --browser=msedge
 ```
 
 - 首次登录、登录过期或遇到验证码时，由用户在浏览器里完成。之后使用同一个会话继续操作。
