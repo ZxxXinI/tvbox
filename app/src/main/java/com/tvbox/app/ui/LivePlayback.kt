@@ -59,7 +59,13 @@ internal suspend fun ExoPlayer.playLiveAttempt(
 ): LiveFailure {
     val mime = if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType
     val item = MediaItem.Builder().setMediaId(mediaId).setUri(line.url).setMimeType(mime).build()
-    val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(line.headers)
+    // 部分直播服务器按 UA 白名单放行（实测 iPhone / AptvPlayer 可用，
+    // Media3 默认的 ExoPlayerLib 会被拒），未声明时补一个可用的默认 UA。
+    val headers = line.headers.toMutableMap()
+    if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+        headers["User-Agent"] = "iPhone"
+    }
+    val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
     val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
         .setLoadErrorHandlingPolicy(LiveLoadErrorPolicy)
     val mediaSource = try {
