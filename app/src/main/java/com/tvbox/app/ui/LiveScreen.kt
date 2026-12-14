@@ -527,10 +527,14 @@ private fun LivePlayerScreen(
             )
             if (epgOpen) {
                 LiveEpgPanel(
-                    channel = currentChannel,
-                    epgUrlTemplate = currentChannel.epgTemplate
-                        ?.takeIf { it.isNotBlank() && it.contains("{name}") }
-                        ?: state.appSettings.liveEpgUrl,
+                    channels = channels,
+                    currentChannel = currentChannel,
+                    epgUrlTemplate = state.appSettings.liveEpgUrl,
+                    onChannelSelected = { channel ->
+                        if (actions.selectLiveChannelNumber(channel.number, browseSourceId)) {
+                            showPrompt(channel.name)
+                        }
+                    },
                     onCatchupSelected = { program ->
                         val template = currentChannel.catchup
                         val base = currentChannel.lines.getOrNull(state.liveLineIndex.coerceIn(currentChannel.lines.indices)) ?: currentChannel.lines.firstOrNull()
@@ -548,9 +552,8 @@ private fun LivePlayerScreen(
                             showPrompt("该频道不支持回看")
                         }
                     },
-                    onLiveSelected = {},
                     onClose = { epgOpen = false },
-                    modifier = channelPanelModifier,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
