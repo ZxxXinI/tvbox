@@ -1,12 +1,13 @@
 ﻿{
-  "versionCode": 10407,
-  "versionName": "1.4.7",
-  "apkUrl": "https://gitee.com/zhen-xin/tv-box/releases/download/v1.4.7/TVBox-v1.4.7.apk",
-  "apkSha256": "a06a047d639d2969330e9ba9303f08b72ef7db75cbd38ee15e8edff006572670",
-  "apkSize": 5610128,
+  "versionCode": 10408,
+  "versionName": "1.4.8",
+  "apkUrl": "https://gitee.com/zhen-xin/tv-box/releases/download/v1.4.8/TVBox-v1.4.8.apk",
+  "apkSha256": "4f6c4bf0b26d94483886c22ae5e393bad882b01f17b0bf26207bafaf2419eec9",
+  "apkSize": 5626512,
   "force": false,
   "changelog": [
-    "电视直播记住稳定线路。 应用会按频道记住上次播稳的线路，记录保存在本机。",
-    "新增 MP2 音频软解。 使用轻量的 minimp3，解决部分电视节目有画面、没声音的问题。「设置 → 播放 → MP2 音频软解」默认开启，可手动关闭。在「播放信息」中还可以查看音频编码和实际使用的解码器。"
+    "新增时间显示。 在影视播放页面右上角显示当前时间，使用设备系统时钟，无需联网获取。",
+    "新增底部播放进度条。 收起播放操作栏后，屏幕底部显示一条横贯全屏的进度线，绿色表示已播放部分，灰色表示剩余部分。时间和底部进度条默认开启，可在「设置 → 播放」中分别关闭。",
+    "支持关闭豆瓣热播。 在「设置 → 视频接口」中关闭「豆瓣热播」后，首页将直接展示当前影视数据源的内容。默认主题和影院主题均支持。"
   ]
 }
