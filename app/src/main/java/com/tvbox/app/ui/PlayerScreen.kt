@@ -23,8 +23,13 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -157,6 +162,7 @@ fun PlayerScreen(
     var scrubbing by remember { mutableStateOf(false) }
     var uiPosition by remember { mutableStateOf(0L) }
     var uiDuration by remember { mutableStateOf(0L) }
+    var progressMediaId by remember { mutableStateOf<String?>(null) }
     var uiPlaying by remember { mutableStateOf(true) }
     BackHandler {
         when {
@@ -172,6 +178,7 @@ fun PlayerScreen(
             }
             uiPosition = player.currentPosition.coerceAtLeast(0)
             uiDuration = player.duration.takeIf { it > 0 } ?: 0
+            progressMediaId = player.currentMediaItem?.mediaId?.takeUnless { player.isCurrentMediaItemLive }
             uiPlaying = player.playWhenReady
             delay(250)
         }
@@ -917,6 +924,14 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        if (state.appSettings.showPlaybackClock && controlsPanel == PlayerPanel.None) {
+            PlaybackBeijingClock(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                    .padding(top = 14.dp, end = 20.dp),
+            )
+        }
         if (controlsVisible) {
             PlayerControls(
                 title = movie.name, sources = movie.playSources,
@@ -952,6 +967,15 @@ fun PlayerScreen(
                 },
                 onInteraction = { controlsInteraction++ },
                 onScrubbing = { scrubbing = it },
+            )
+        } else if (
+            state.appSettings.showPlaybackProgressLine && !resumeFailed &&
+            uiDuration > 0L && progressMediaId == state.currentPlaybackKey()
+        ) {
+            PlaybackProgressLine(
+                positionMs = { uiPosition },
+                durationMs = uiDuration,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
         if (resumeFailed) {

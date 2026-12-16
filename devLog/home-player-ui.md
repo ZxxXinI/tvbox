@@ -1,5 +1,20 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-12-13 11:55 - 35sp 播放时钟与全宽进度线
+
+- `PlaybackOverlays.kt` 将北京时间设为 35sp。进度条用矩形绘制，灰色轨道和绿色已播放部分在屏幕边缘齐平。
+- `PlayerScreen.kt` 将收起操作栏时的进度线直接对齐至全屏播放器底边，左右从屏幕边缘开始和结束。
+- 209 项单元测试、签名 Release 构建、关键 Lint、正式版证书比对及 16 KB 对齐通过。
+- 测试包为 `TVBox-v1.4.7-full-width-progress-test-release.apk`，版本 1.4.7（10407），大小 5,626,512 字节，SHA-256 为 `185da8e771087c010c5ba47be161713b624ac90153a83d65e5306e3eedb40ee1`。 [主日志](README.md)
+
+## 2026-12-13 11:33 - 点播叠层尺寸与首页豆瓣热播开关
+
+- `PlaybackOverlays.kt` 将北京时间的字号在当前主题基础上加 2sp。`PlayerScreen.kt` 将收起操作栏后的进度细线贴在播放器底边。
+- `SettingsScreen.kt` 在「设置 → 视频接口」增加默认开启的「豆瓣热播」。`AppSettings.kt`、`AppSettingsRepository.kt` 和 `TvBoxViewModel.kt` 保存开关。关闭时取消豆瓣请求，已选热播时恢复当前影视源的未筛选列表。
+- `TvBoxApp.kt` 的两种主题共用首页分类行。关闭豆瓣热播时，首项显示「全部」。继续选择其他分类时沿用原筛选逻辑。
+- `TvBoxBrowseRecoveryTest.kt` 验证关闭时取消在途请求、重启后维持关闭，以及重新开启后恢复热播。209 项单元测试、签名 Release 构建、关键 Lint、正式版证书比对及 16 KB 对齐均通过。
+- 测试包为 `TVBox-v1.4.7-playback-douban-test-release.apk`，版本 1.4.7（10407），大小 5,626,512 字节，SHA-256 为 `f28140db2d18f0c89a00575ae8c57459d0743299691c2db95b947ea981321097`。 [主日志](README.md)
+
 ## 2026-11-29 10:29 - 首页点播分类筛选
 
 - `TvBoxApp.kt` 和 `HomeCatalogFilterRows.kt` 为默认主题和影院主题共用的首页添加动态筛选区。选中电影或连续剧后展开可用的「类型」「板块」「年份」行。各行可独立恢复为「全部」，热播隐藏筛选区。

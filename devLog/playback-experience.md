@@ -1,5 +1,18 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-16 15:57 - 合并 PR #11 音频回归测试
+
+- `app/src/androidTest/java/com/tvbox/app/ui/AudioPlaybackTest.kt` 使用 `app/src/androidTest/assets/` 中的 `aac.ts` 和 `mp2.ts` 模拟离线 HLS 播放。`app/build.gradle.kts` 只为设备测试增加 runner 和 JUnit 扩展，播放器沿用现有 minimp3 实现。
+- 在只读 Android 16 x86_64 模拟器 emulator-5584 运行 3 项测试。MP2 由 minimp3 解码，采集 191232 个 PCM 样本，峰值 3116。打开及关闭 MP2 软解时，AAC 均由 c2.android.aac.decoder 解码，均采集 192512 个样本，峰值 2988。验证到非静音 PCM，未验证实体电视盒子扬声器。测试完成后已关闭模拟器。 [主日志](README.md)
+
+## 2026-12-13 11:20 - 点播显示北京时间与底部进度
+
+- `PlaybackOverlays.kt` 以设备时钟按 `Asia/Shanghai` 显示 `HH:mm`。点播页在前台监听系统分钟广播和时钟调整，退出或关闭时停止监听。
+- `PlayerScreen.kt` 复用播放器已有的进度采样。操作栏收起且当前媒体时长已知时绘制灰色轨道和绿色已播放部分。切集、换线时按当前媒体标识筛选进度。直播、未知时长和续播失败时隐藏细线。
+- `SettingsScreen.kt` 在「设置 → 播放」增加「北京时间」和「底部进度条」。`AppSettings.kt`、`AppSettingsRepository.kt` 与 `TvBoxViewModel.kt` 分别保存两个默认开启的开关，旧设置缺少字段时也默认开启。
+- 208 项单元测试、Debug 构建及 Release Kotlin 编译通过。Android 16 隔离模拟器处于 GMT 时区，实测播放器显示北京时间并跨分钟更新，快进 10 秒后绿线从 397 像素增至 523 像素，操作栏打开和收起时切换进度显示，两个开关可独立调整且重启后保留。验收记录见 `app/build/outputs/playback-overlay-qa/result.log`。 [主日志](README.md)
+- 2026-12-13 11:23 生成同签名 Release 测试包 `TVBox-v1.4.7-playback-overlay-test-release.apk`，版本 1.4.7（10407）。关键 Lint、正式版证书比对和 16 KB 对齐校验通过。APK 共 5,610,128 字节，SHA-256 为 `37504f3b23a5dd08d40c886cddc5399cbd19b79e914f102c8ed1efd71c1ca5ea`。
+
 ## 2026-12-12 22:08 - 轻量 MP2 音频软解
 
 - [Issue #10](https://github.com/ZxxXinI/tvbox/issues/10) 记录了 HLS 画面正常、MP2 音轨无声的反馈。感谢 cstcood 在 [PR #11](https://github.com/ZxxXinI/tvbox/pull/11) 中提供的定位、验证方法和测试素材。

@@ -524,6 +524,50 @@ class TvBoxBrowseRecoveryTest {
     }
 
     @Test
+    fun disablingDoubanCancelsItsLoadAndKeepsItOffOnRestart() = runBlocking {
+        val settings = Settings(AppSettings(homeSourcePromptHandled = true))
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val hotMovie = DoubanHotItem("hot", "Hot movie", "", 0.0, 0, "")
+        var requests = 0
+        val douban = Douban { page, _ ->
+            if (++requests == 1) {
+                started.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+            PagedDoubanHotMovies(page, 1, 1, listOf(hotMovie))
+        }
+
+        withViewModel(douban = douban, settings = settings) { vm ->
+            withTimeout(2_000L) { started.await() }
+            vm.updateShowDoubanHot(false)
+            withTimeout(2_000L) { cancelled.await() }
+            val catalog = vm.await { !it.homeLoading && it.movies.isNotEmpty() }
+            assertEquals(HomeFeedMode.Catalog, catalog.homeFeedMode)
+            assertTrue(catalog.doubanHotMovies.isEmpty())
+            withTimeout(2_000L) { settings.saved.await() }
+            assertFalse(settings.value.showDoubanHot)
+        }
+
+        withViewModel(douban = douban, settings = settings) { vm ->
+            val catalog = vm.await { !it.homeLoading && it.movies.isNotEmpty() }
+            assertFalse(catalog.isShowingDoubanHot)
+            vm.selectDoubanHot()
+            yield()
+            assertEquals(1, requests)
+            vm.updateShowDoubanHot(true)
+            val hot = vm.await { it.doubanHotMovies.isNotEmpty() }
+            assertTrue(hot.isShowingDoubanHot)
+            assertEquals(listOf(hotMovie), hot.doubanHotMovies)
+            assertEquals(2, requests)
+        }
+    }
+
+    @Test
     fun doubanPaginationKeepsResultsAndForcesAFreshRetry() = runBlocking {
         val requests = mutableListOf<Pair<Int, Boolean>>()
         val douban = Douban { page, refresh ->

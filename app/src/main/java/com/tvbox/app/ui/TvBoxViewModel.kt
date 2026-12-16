@@ -255,7 +255,7 @@ data class TvBoxUiState(
         get() = page < pageCount && homeError == null && !homeLoading && !loadingMore
 
     val isShowingDoubanHot: Boolean
-        get() = homeFeedMode == HomeFeedMode.DoubanHot && !doubanHotFallbackActive
+        get() = appSettings.showDoubanHot && homeFeedMode == HomeFeedMode.DoubanHot && !doubanHotFallbackActive
 
     val homeItemCount: Int
         get() = if (isShowingDoubanHot) doubanHotMovies.size else movies.size
@@ -374,6 +374,7 @@ class TvBoxViewModel(
                 it.copy(
                     apiLines = availableApiLines,
                     selectedApiLineId = selectedApiLineId,
+                    homeFeedMode = if (settings.showDoubanHot) it.homeFeedMode else HomeFeedMode.Catalog,
                     appSettings = settings,
                     appSettingsLoaded = true,
                     playbackHealth = playbackHealth,
@@ -460,6 +461,7 @@ class TvBoxViewModel(
 
     fun selectDoubanHot() {
         val current = _state.value
+        if (!current.appSettingsLoaded || !current.appSettings.showDoubanHot) return
         if (current.isShowingDoubanHot && current.doubanHotMovies.isNotEmpty()) return
         _state.update {
             it.copy(
@@ -480,7 +482,7 @@ class TvBoxViewModel(
         loadHomePage(reset = true)
     }
 
-    fun selectParentCategory(parentCategoryId: Int) {
+    fun selectParentCategory(parentCategoryId: Int?) {
         val current = _state.value
         if (current.selectedParentCategoryId == parentCategoryId && current.homeFeedMode == HomeFeedMode.Catalog) return
         _state.update {
@@ -499,6 +501,23 @@ class TvBoxViewModel(
             )
         }
         loadHomePage(reset = true)
+    }
+
+    fun updateShowDoubanHot(show: Boolean) {
+        val current = _state.value
+        if (!current.appSettingsLoaded || current.appSettings.showDoubanHot == show) return
+        val settings = current.appSettings.copy(showDoubanHot = show)
+        if (!show) doubanHotResolveJob?.cancel()
+        saveSettings(settings)
+        _state.update {
+            if (show) it.copy(appSettings = settings)
+            else it.copy(appSettings = settings, doubanHotMovies = emptyList(), resolvingDoubanHotId = null)
+        }
+        if (!show && current.homeFeedMode == HomeFeedMode.DoubanHot) {
+            selectParentCategory(null)
+        } else if (show && current.homeFeedMode == HomeFeedMode.Catalog && current.selectedParentCategoryId == null) {
+            selectDoubanHot()
+        }
     }
 
     fun selectChildCategory(categoryId: Int?) {
@@ -1189,6 +1208,22 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateShowPlaybackClock(show: Boolean) {
+        val current = _state.value
+        if (!current.appSettingsLoaded || current.appSettings.showPlaybackClock == show) return
+        val settings = current.appSettings.copy(showPlaybackClock = show)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
+    fun updateShowPlaybackProgressLine(show: Boolean) {
+        val current = _state.value
+        if (!current.appSettingsLoaded || current.appSettings.showPlaybackProgressLine == show) return
+        val settings = current.appSettings.copy(showPlaybackProgressLine = show)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updateVideoDecoderMode(mode: VideoDecoderMode) {
         val current = _state.value
         if (!current.appSettingsLoaded || current.appSettings.videoDecoderMode == mode) return
@@ -1661,7 +1696,7 @@ class TvBoxViewModel(
 
     fun openDoubanHotDetail(item: DoubanHotItem) {
         val current = _state.value
-        if (current.resolvingDoubanHotId == item.doubanId) return
+        if (!current.appSettings.showDoubanHot || current.resolvingDoubanHotId == item.doubanId) return
 
         val apiLineId = current.selectedApiLineId
         doubanHotResolveJob?.cancel()
@@ -1672,7 +1707,9 @@ class TvBoxViewModel(
                     resolvingDoubanHotId = item.doubanId,
                 )
             }
-            runCatching { findPlayableDoubanMovie(item.title, apiLineId) }
+            val result = runCatching { findPlayableDoubanMovie(item.title, apiLineId) }
+            currentCoroutineContext().ensureActive()
+            result
                 .onSuccess { movie ->
                     _state.update { it.copy(resolvingDoubanHotId = null) }
                     if (movie == null) {

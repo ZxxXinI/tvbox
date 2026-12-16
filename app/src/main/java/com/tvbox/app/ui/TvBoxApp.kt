@@ -487,7 +487,7 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
                     onParent = actions::selectParentCategory,
                     onChild = actions::selectChildCategory,
                     onFilters = actions::selectHomeCatalogFilters,
-                    hotCategoryModifier = Modifier.focusRequester(allCategoryFocusRequester),
+                    firstCategoryModifier = Modifier.focusRequester(allCategoryFocusRequester),
                 )
                 Spacer(modifier = Modifier.height(if (cinemaTheme) 20.dp else 14.dp))
             }
@@ -846,12 +846,13 @@ private fun HomeCategoryRows(
     state: TvBoxUiState,
     contentWidth: Dp,
     onHot: () -> Unit,
-    onParent: (Int) -> Unit,
+    onParent: (Int?) -> Unit,
     onChild: (Int?) -> Unit,
     onFilters: (HomeCatalogFilters) -> Unit,
-    hotCategoryModifier: Modifier = Modifier,
+    firstCategoryModifier: Modifier = Modifier,
 ) {
     val defaultHome = state.appSettings.theme == TvTheme.Default
+    val showDoubanHot = state.appSettings.showDoubanHot
     val showCount = defaultHome && state.total > 0 && !state.homeLoading && state.homeError == null
     val inlineCount = showCount && contentWidth >= (640 * state.appSettings.fontScale.typographyScale).dp
     val parentCategories = state.categories.filter { it.parentId == 0 }
@@ -870,11 +871,12 @@ private fun HomeCategoryRows(
             ) {
                 item {
                     HomeCategory(
-                        label = "热播",
-                        selected = state.homeFeedMode == HomeFeedMode.DoubanHot,
+                        label = if (showDoubanHot) "热播" else "全部",
+                        selected = if (showDoubanHot) state.homeFeedMode == HomeFeedMode.DoubanHot
+                        else state.selectedParentCategoryId == null,
                         defaultHome = defaultHome,
-                        onClick = onHot,
-                        modifier = hotCategoryModifier,
+                        onClick = { if (showDoubanHot) onHot() else onParent(null) },
+                        modifier = firstCategoryModifier,
                     )
                 }
                 items(parentCategories, key = { it.id }) { category ->

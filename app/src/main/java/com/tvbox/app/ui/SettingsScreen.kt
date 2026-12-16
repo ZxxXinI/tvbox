@@ -221,6 +221,20 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         )
                     }
                     SettingsGroup("播放") {
+                        SettingsSwitchRow(
+                            "北京时间",
+                            settings.showPlaybackClock,
+                            actions::updateShowPlaybackClock,
+                            enabled = state.appSettingsLoaded,
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            "底部进度条",
+                            settings.showPlaybackProgressLine,
+                            actions::updateShowPlaybackProgressLine,
+                            enabled = state.appSettingsLoaded,
+                        )
+                        SettingsDivider()
                         SettingsRow("默认跳过片头", introSkipLabel(settings.defaultIntroSkipSeconds)) { editor = SettingsEditor.Intro }
                         SettingsDivider()
                         SettingsSwitchRow("自动换线", settings.playbackAgentAutoSwitchEnabled, actions::updatePlaybackAgentAutoSwitch)
@@ -270,6 +284,13 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                             modifier = Modifier.focusRequester(homeSourceFocus)
                                 .focusProperties { canFocus = state.apiLines.isNotEmpty() },
                             onClick = actions::openHomeSourcePicker,
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            "豆瓣热播",
+                            settings.showDoubanHot,
+                            actions::updateShowDoubanHot,
+                            enabled = state.appSettingsLoaded,
                         )
                         SettingsDivider()
                         SettingsRow("扫码添加接口", onClick = actions::openVideoApiConfigDialog)

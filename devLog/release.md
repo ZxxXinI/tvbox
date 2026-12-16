@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-16 15:57 - TVBox v1.4.8 签名候选包
+
+- `app/build.gradle.kts` 升至 1.4.8（10408）。`README.md` 更新功能、贡献者和安装说明，`CHANGELOG.md` 整理待发布简介。提取到 `app/build/outputs/tvbox-release/v1.4.8/release-notes.md`。本次未更新 OTA 清单，未发布发行附件。
+- PR #11 审核的提交为 `1f76913`，与 12 月 14 日一致。GitHub 合并提交 `926558b` 和 Gitee 同步提交 `09c5176` 保留 cstcood 作者信息，关联 Issue #10 已关闭。仅变更 Android 设备测试、两段样本和测试依赖。
+- 15:52 首次离线构建缺少 AndroidX Test runner 及 JUnit 扩展，联网解析依赖后构建通过，未修改测试实现。209 项单元测试通过，3 项 Android 模拟器音频测试通过。`lintVitalRelease`、签名 Release 构建和 16 KB 对齐检查通过。
+- `app/build/outputs/tvbox-release/v1.4.8/TVBox-v1.4.8.apk` 共 5,626,512 字节，SHA-256 为 `4f6c4bf0b26d94483886c22ae5e393bad882b01f17b0bf26207bafaf2419eec9`。签名与 v1.4.7 正式版一致。最低 Android 9，非调试包，四种 ABI 均包含 `libtvbox_mp2.so`，不含测试媒体或 FFmpeg 库。 [主日志](README.md)
+
 ## 2026-12-13 08:29 - TVBox v1.4.7 双平台发布
 
 - 两端标签指向源码 `d0af34a`。采用用户审核的简介，署名感谢 cstcood 的 MP2 定位和验证贡献。应用包含本项目的 minimp3 实现。
