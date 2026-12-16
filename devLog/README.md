@@ -1,5 +1,9 @@
 ﻿# TVBox AI Dev Log
 
+### 2026-12-16 16:15 - TVBox v1.4.8 正式发布
+
+- GitHub 和 Gitee 同步发布定稿、签名 APK 及更新清单，已开启非强制 OTA。两个平台的公开附件和主分支清单均经下载核对。[发布记录](release.md) · [OTA 记录](ota-update.md)
+
 ### 2026-12-16 15:57 - TVBox v1.4.8 签名候选包与 PR #11
 
 - 合并音频回归测试，整理点播时钟、贴底进度条和豆瓣热播开关。209 项单元测试和 3 项 Android 测试通过。见[发布记录](release.md)、[播放体验](playback-experience.md)和[首页与播放器](home-player-ui.md)。

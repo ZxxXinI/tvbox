@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-16 16:15 - TVBox v1.4.8 正式发布
+
+- `CHANGELOG.md` 与两端发行页采用用户确认的三项说明和致谢。GitHub、Gitee 共同标签 `v1.4.8` 指向 `f335558`，相对候选提交仅修改更新记录。Gitee 使用 `ZAI` 持久会话。两个平台均显示为最新版。
+- APK 复核版本 1.4.8（10408）、正式签名、四种 ABI 和 16 KB 对齐。16:09 起 GitHub 的 curl 下载多次被重置，改用匿名公开附件 API 分段下载，并以 Python 直连原始下载地址复核。两端公开下载的 `TVBox-v1.4.8.apk` 均与本地签名包一致，共 5,626,512 字节，SHA-256 为 `4f6c4bf0b26d94483886c22ae5e393bad882b01f17b0bf26207bafaf2419eec9`。
+- 两端 `update.json` 均为 874 字节，SHA-256 为 `9dbd9b3469b01a72e6c44222850e9e062085248a33ebf6f6a18ed69ece3ec609`。已验证两端主分支清单与发行附件相同。[OTA 记录](ota-update.md)
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.4.8) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.4.8) · [主日志](README.md)
+
 ## 2026-12-16 15:57 - TVBox v1.4.8 签名候选包
 
 - `app/build.gradle.kts` 升至 1.4.8（10408）。`README.md` 更新功能、贡献者和安装说明，`CHANGELOG.md` 整理待发布简介。提取到 `app/build/outputs/tvbox-release/v1.4.8/release-notes.md`。本次未更新 OTA 清单，未发布发行附件。
