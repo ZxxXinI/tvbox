@@ -1,5 +1,28 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-12-20 19:22 - 沉浸主题首页更多入口与分类片单
+
+- `ImmersiveHome.kt`、`ImmersiveThemeScreens.kt` 根据当前源的分类生成剧集、电影、动漫和综艺预览，各区使用可聚焦的「更多」卡片。首页移除底部功能菜单，保留遥控器菜单键，触屏可长按首页大图打开菜单。
+- `ImmersiveCatalogScreen.kt`、`HomeCatalogFilterRows.kt` 为不同分区复用现有筛选组件。接近列表底部自动追加数据，失败时可重试，片单不显示页码。
+- `TvBoxViewModel.kt`、`TvBoxApp.kt` 接通分类页导航及独立加载状态。从首页带入选中的子分类，回到首页恢复「更多」焦点。从影片详情返回分类页保留筛选、滚动位置与海报焦点。筛选变化时取消旧请求，追加数据按来源及影片 ID 去重。
+- 在 `emulator-5554` 用量子真实片单确认电影、动漫和综艺入口，动作片连滚时观察到 54 个不同片名。验证从详情返回后确认键可重开同一影片，从分类页返回后确认键可重开原分类页。遥控器菜单键及长按首页大图均可打开功能菜单。截图和输出见 `app/build/outputs/immersive-catalog-qa/`。
+- 209 项单元测试、关键 Release Lint、证书及 16 KB 对齐通过。签名测试包为 `TVBox-v1.4.8-immersive-more-catalog-test-release.apk`，版本码 10408，大小 5,692,048 字节，SHA-256 `7fbc57beace2240048c5f7ba1494b2f5307aa18017bb5127736e2f2294ff05a1`。[主日志](README.md)
+
+## 2026-12-20 17:47 - 沉浸主题全屏背景和详情同页滚动
+
+- `ImmersiveThemeScreens.kt` 和 `ImmersiveHome.kt` 统一首屏和片单区的底色、筛选标签、继续观看卡片和焦点样式。根据用户最后的要求，首页和详情背景按屏幕比例等比裁切铺满整个窗口，使用深色渐变保持文字对比度。原图分辨率限制放大后的清晰度。
+- `ImmersiveDetail.kt` 和 `DetailScreen.kt` 将标题、简介、播放线路和全部集数放进同一个滚动网格。背景随网格头部移动，滑到最底部可完整看到最后一排。经典详情继续使用原有选集布局。
+- 在 `emulator-5554`（Android 9，1600×900）用独立验收包和量子线上接口验证。观察到首页五张真实电影卡自动轮换、遥控器可下移到深色剧集区。《我拿什么奉献给你》使用触摸滑动可完整看到第 1–42 集，遥控器方向键也可到最后一排，返回可回到首页剧集区。验收范围为页面显示与交互。截图与输出保存在 `app/build/outputs/immersive-real-data/`。
+- 209 项单元测试、关键 Release Lint、签名和 16 KB ZIP 对齐通过。签名包为 `app/build/outputs/tvbox-test-apks/TVBox-v1.4.8-immersive-fullscreen-test-release.apk`，版本为 1.4.8（10408），大小 5,675,664 字节，SHA-256 为 `6ac9eec97beabe70bbdbcf11f83cc53a69834828db3bb8adb2a0b2e75ac152a8`。[主日志](README.md)
+
+## 2026-12-20 17:12 - 沉浸主题首页与影视详情页
+
+- `AppSettings.kt`、`SettingsScreen.kt` 与 `TvBoxApp.kt` 增加「沉浸主题」及首页入口，沿用现有主题设置存储。
+- `ImmersiveHome.kt`、`ImmersiveThemeScreens.kt` 使用当前源的电影分类生成最多五张推荐卡，前台停留在首屏时每 5 秒换一部。点推荐卡打开对应片子的详情。继续观看仅显示集数和百分比，未知时长显示已观看时间。热门剧集和高清电影各自加载与切换分类，豆瓣热播关闭后剧集区读取当前影视源。
+- `MainActivity.kt` 与 `TvBoxViewModel.kt` 接通沉浸首页菜单键和数字快捷键。点击海报后按稳定标识恢复首页的滚动与焦点，功能菜单也可从列表底部打开。
+- `ImmersiveDetail.kt` 使用顶部约三分之二的大图与渐变。`DetailScreen.kt` 共享完整简介、播放线路与选集网格，保持线路补充、选集与现有播放入口。没有横版剧照时使用源提供的海报裁切。
+- 主工程 Debug 构建及 209 项单元测试通过。在 `emulator-5554`（Android 9）以独立包验证五张推荐卡、5 秒切换、详情跳转、遥控器下移及菜单键、继续观看百分比、两个片单的独立分类与数字 `6` 进入设置。测试使用受控数据，线上源和片源播放未纳入本次验证。临时接口已停止，独立包仍保留。 [主日志](README.md)
+
 ## 2026-12-13 11:55 - 35sp 播放时钟与全宽进度线
 
 - `PlaybackOverlays.kt` 将北京时间设为 35sp。进度条用矩形绘制，灰色轨道和绿色已播放部分在屏幕边缘齐平。
@@ -609,4 +632,80 @@
 
 - Master doc: `devLog/README.md`
 - Branch doc: `devLog/home-player-ui.md`
+## 2026-12-20 19:39 - 沉浸主题顶部浮层导航
 
+## File Changes
+
+- File path: `app/src/main/java/com/tvbox/app/ui/ImmersiveHome.kt`
+  - Reason: 沉浸主题首页缺少容易发现的功能导航，原功能菜单使用居中的弹窗。
+  - Purpose: 增加默认收起的顶部浮层导航、右上角触摸入口、焦点请求和返回后的内容焦点恢复。
+- File path: `app/src/main/java/com/tvbox/app/ui/ImmersiveThemeScreens.kt`
+  - Reason: 需要让遥控器从首页英雄区域进入顶部导航。
+  - Purpose: 在英雄区域监听遥控器上键并触发导航展开。
+- File path: `app/src/main/java/com/tvbox/app/MainActivity.kt`
+  - Reason: 菜单键需要控制顶部导航。
+  - Purpose: 在沉浸主题首页使用菜单键切换导航浮层。
+- File path: `app/src/main/java/com/tvbox/app/ui/TvBoxApp.kt`
+  - Reason: 顶部导航展开时不应显示首页二次退出提示。
+  - Purpose: 根据顶部导航状态隐藏或显示首页退出提示。
+- File path: `app/src/main/java/com/tvbox/app/ui/TvBoxViewModel.kt`
+  - Reason: 需要保存顶部导航的显示状态并让不同入口共用。
+  - Purpose: 将沉浸主题菜单状态重命名为导航状态，并提供统一更新方法。
+
+## Bug Record
+
+- Time: 2026-12-20 19:39
+- Symptoms: 沉浸主题首页没有常驻导航，原功能菜单弹窗覆盖内容。
+- Attempted fix: 使用顶部半透明浮层承载功能入口，避免改变轮播图和片单布局。
+- Temporary solution: 暂无。
+
+## Verification
+
+- 静态检查：已确认旧的 `immersiveHomeMenuVisible` 和 `ImmersiveHomeMenu` 引用已移除。
+- 构建验证：待执行。
+
+## Navigation
+
+- Master doc: `devLog/README.md`
+- Branch doc: `devLog/home-player-ui.md`
+## 2026-12-20 19:55 - 修正沉浸主题上键导航焦点
+
+## Bug Record
+
+- Time: 2026-12-20 19:55
+- Symptoms: 在真实数据首页从内容区按上键时，焦点可能先进入右上角菜单入口，顶部导航没有稳定展开。
+- Attempted fix: 移除英雄区域外层的上键拦截，仅在“查看详情”按钮上监听首次上键并展开导航。
+- Temporary solution: 暂无。
+
+## Verification
+
+- 修改后需要重新构建隔离验收包，并在 `emulator-5554` 上复测上键路径。
+## 2026-12-20 20:02 - 沉浸主题导航滚动自动收起
+
+## File Changes
+
+- File path: `app/src/main/java/com/tvbox/app/ui/ImmersiveHome.kt`
+  - Reason: 用户反馈向下滚动首页时顶部导航不会自动隐藏。
+  - Purpose: 监听 `LazyColumn` 的滚动位置，在内容开始向下滚动时收起顶部导航。
+
+## Bug Record
+
+- Time: 2026-12-20 20:02
+- Symptoms: 顶部导航展开后持续覆盖首页内容，向下滚动不会收起。
+- Attempted fix: 使用 `snapshotFlow` 观察首页列表位置变化，滚动位置增加时关闭导航浮层。
+- Temporary solution: 暂无。
+
+## Verification
+
+- 修改后重新执行隔离包构建并在 `emulator-5554` 上验证导航收起。
+## 2026-12-20 20:05 - 沉浸主题顶部导航验收完成
+
+## Verification
+
+- `:app:testDebugUnitTest`：209 项测试通过，失败 0，错误 0。
+- `:app:assembleRelease`：通过。
+- `:app:lintVitalRelease`：通过。
+- 签名证书 SHA-256：`7244ed4db1ee7488c98d1df3c80b2ccacf72e7983aca3f6341c6268ae1dd8b09`。
+- 隔离包：`com.tvbox.app.immersiveqa`，设备 `emulator-5554`。
+- 真实数据验证：菜单键展开、返回键关闭、向下滚动自动收起、右上角菜单入口保留。
+- Release 测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.4.8-immersive-top-navigation-test-release.apk`。

@@ -1,5 +1,17 @@
 ﻿# TVBox AI Dev Log
 
+### 2026-12-20 19:22 - 沉浸主题首页更多入口与分类片单
+
+- 沉浸首页在电影下方增加动漫、综艺片单，每区末尾使用「更多」打开独立分类页。类型、板块与年份随当前源提供，片单滚动追加并恢复返回焦点。以 5554 的量子真实片单验收。[首页与播放器界面](home-player-ui.md)
+
+### 2026-12-20 17:47 - 沉浸主题全屏背景和详情同页滚动
+
+- 按反馈将首页和详情背景铺满电视窗口，统一首页下方的深色样式。详情背景、线路、选集同步滚动，用量子真实片单在 5554 验证至第 42 集。签名 Release 测试包已生成。[首页与播放器界面](home-player-ui.md)
+
+### 2026-12-20 17:12 - 沉浸主题首页与影视详情页
+
+- 新增「沉浸主题」选项。首页使用全屏推荐、继续观看和分区片单，影视详情页使用大幅背景和底部播放线路、选集。[首页与播放器界面](home-player-ui.md)
+
 ### 2026-12-16 16:15 - TVBox v1.4.8 正式发布
 
 - GitHub 和 Gitee 同步发布定稿、签名 APK 及更新清单，已开启非强制 OTA。两个平台的公开附件和主分支清单均经下载核对。[发布记录](release.md) · [OTA 记录](ota-update.md)
@@ -1105,3 +1117,36 @@
   - 移除 TVBox 自定义播放器操作栏，播放/暂停、进度、上/下一集、设置和倍速均由 Media3 `PlayerView` 原生控制器提供。
   - 当前播放源的全部剧集改为 Media3 播放列表；原生上/下一集切换后会同步详情页选集焦点、历史记录和播放管家状态。
   - 保留手机手势、数字 `1/3` 切集、播放管家自动换线与半透明状态提示；控制器可见时原生控件优先接收触摸。
+### 2026-12-20 19:39 - 沉浸主题顶部浮层导航
+
+- Branch doc: `devLog/home-player-ui.md`
+- Summary:
+  - 将沉浸主题首页原来的功能菜单弹窗改为覆盖在轮播图上方的半透明顶部导航浮层。
+  - 导航默认收起，右上角提供触摸入口，菜单键可以切换显示状态，焦点位于首页入口。
+  - 首页内容区域按遥控器上键可以展开导航，返回键关闭导航并恢复原内容焦点。
+  - 保留历史、搜索、AI 推荐、电视、直播和设置入口，数字快捷键逻辑继续由主 Activity 处理。
+- Files changed:
+  - `app/src/main/java/com/tvbox/app/MainActivity.kt`
+  - `app/src/main/java/com/tvbox/app/ui/TvBoxApp.kt`
+  - `app/src/main/java/com/tvbox/app/ui/TvBoxViewModel.kt`
+  - `app/src/main/java/com/tvbox/app/ui/ImmersiveHome.kt`
+  - `app/src/main/java/com/tvbox/app/ui/ImmersiveThemeScreens.kt`
+### 2026-12-20 19:55 - 修正沉浸主题上键导航焦点
+
+- Branch doc: `devLog/home-player-ui.md`
+- Summary:
+  - 真实数据验收时发现首页按上键可能先把焦点移到右上角菜单入口。
+  - 将导航展开监听收紧到英雄区域的“查看详情”按钮，避免干扰普通焦点移动。
+### 2026-12-20 20:02 - 沉浸主题导航滚动自动收起
+
+- Branch doc: `devLog/home-player-ui.md`
+- Summary:
+  - 首页顶部导航展开后，监听首页片单滚动位置。
+  - 当页面开始向下滚动时自动收起导航，避免导航长期覆盖内容。
+### 2026-12-20 20:05 - 沉浸主题顶部导航验收完成
+
+- Branch doc: `devLog/home-player-ui.md`
+- Verification:
+  - `:app:testDebugUnitTest` 通过，209 项测试，失败 0，错误 0。
+  - 签名 Release 构建和 `lintVitalRelease` 通过。
+  - 在 `emulator-5554` 隔离包中使用真实量子源数据验证菜单键展开、返回关闭、滚动自动收起和右上角触摸入口。

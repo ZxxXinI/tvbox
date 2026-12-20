@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.HomeCatalogFilters
+import com.tvbox.app.domain.HomeCatalogFacets
 import com.tvbox.app.domain.HomeCatalogKind
 import com.tvbox.app.domain.HomeCatalogOption
 import com.tvbox.app.ui.components.tvFocusScale
@@ -40,12 +41,28 @@ internal fun HomeCatalogFilterRows(
     onChild: (Int?) -> Unit,
     onFilters: (HomeCatalogFilters) -> Unit,
 ) {
-    val facets = state.homeCatalogFacets
+    HomeCatalogFilterRows(
+        kind = kind, children = children, selectedId = state.selectedCategoryId,
+        facets = state.homeCatalogFacets, selected = state.homeCatalogFilters,
+        labelWidth = (50 * state.appSettings.fontScale.typographyScale).dp,
+        onChild = onChild, onFilters = onFilters,
+    )
+}
+
+@Composable
+internal fun HomeCatalogFilterRows(
+    kind: HomeCatalogKind,
+    children: List<Category>,
+    selectedId: Int?,
+    facets: HomeCatalogFacets,
+    selected: HomeCatalogFilters,
+    labelWidth: Dp,
+    onChild: (Int?) -> Unit,
+    onFilters: (HomeCatalogFilters) -> Unit,
+) {
     if (children.isEmpty() && facets.areas.isEmpty() && facets.genres.isEmpty() && facets.years.isEmpty()) return
 
-    val selected = state.homeCatalogFilters
-    val selectedChild = children.firstOrNull { it.id == state.selectedCategoryId }
-    val labelWidth = (50 * state.appSettings.fontScale.typographyScale).dp
+    val selectedChild = children.firstOrNull { it.id == selectedId }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),

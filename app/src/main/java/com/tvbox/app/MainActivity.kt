@@ -47,6 +47,7 @@ import com.tvbox.app.ui.TvBoxApp
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.SearchMenuShortcut
+import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.ui.theme.TVBoxTheme
 import java.io.File
 
@@ -128,11 +129,31 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val current = viewModel.state.value
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN &&
-            event.repeatCount > 0 && viewModel.state.value.screen == com.tvbox.app.ui.TvScreen.Home
+            event.repeatCount > 0 && current.screen == TvScreen.Home
         ) return true
+        if (current.screen == TvScreen.Home && current.appSettings.theme == TvTheme.Immersive &&
+            current.homeSourcePicker == null && !current.updateDialogVisible
+        ) {
+            val action: (() -> Unit)? = when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> ({
+                    viewModel.setImmersiveHomeNavigationVisible(!current.immersiveHomeNavigationVisible)
+                })
+                KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> viewModel::openHistory
+                KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> viewModel::openSearch
+                KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> viewModel::openAiRecommend
+                KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> viewModel::openLive
+                KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> viewModel::openPlatformLive
+                KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> viewModel::openSettings
+                else -> null
+            }
+            if (action != null) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) action()
+                return true
+            }
+        }
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
-            val current = viewModel.state.value
             val mode = current.phoneSearchMode.takeUnless {
                 current.screen == TvScreen.AiRecommend && !current.aiInputEnabled
             }

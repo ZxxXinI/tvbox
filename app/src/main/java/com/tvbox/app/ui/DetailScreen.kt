@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -44,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -66,6 +68,7 @@ import com.tvbox.app.domain.PlaybackAgent
 import com.tvbox.app.domain.PlaybackHealthSnapshot
 import com.tvbox.app.domain.PlaybackIssueType
 import com.tvbox.app.domain.PlaySource
+import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.playbackHealthKey
 import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.ErrorState
@@ -79,9 +82,22 @@ import com.tvbox.app.ui.theme.TvLayout
 
 private val EpisodeButtonHorizontalPadding = 12.dp
 private val EpisodeButtonVerticalPadding = 10.dp
+private const val DetailGridHeaderKey = "detail-header"
 
 @Composable
 fun DetailScreen(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+) {
+    if (state.appSettings.theme == TvTheme.Immersive) {
+        ImmersiveDetailScreen(state = state, actions = actions)
+        return
+    }
+    ClassicDetailScreen(state = state, actions = actions)
+}
+
+@Composable
+private fun ClassicDetailScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
@@ -233,7 +249,7 @@ fun DetailScreen(
 }
 
 @Composable
-private fun FullMovieDetails(movie: Movie, onDismiss: () -> Unit) {
+internal fun FullMovieDetails(movie: Movie, onDismiss: () -> Unit) {
     val scroll = rememberScrollState()
     val closeFocus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
@@ -279,7 +295,7 @@ private fun FullMovieDetails(movie: Movie, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun PlaySourceTabs(
+internal fun PlaySourceTabs(
     movie: Movie,
     selectedIndex: Int,
     selectedEpisodeIndex: Int,
@@ -321,29 +337,39 @@ private fun PlaySourceTabs(
 }
 
 @Composable
-private fun EpisodeGrid(
+internal fun EpisodeGrid(
     source: PlaySource?,
     selectedEpisodeIndex: Int,
     onEpisode: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    spacing: Dp = 12.dp,
+    pagePadding: Dp = 0.dp,
+    backdrop: (@Composable (Modifier) -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val episodes = source?.episodes.orEmpty()
-    if (episodes.isEmpty()) {
+    if (episodes.isEmpty() && header == null) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("当前播放源暂无剧集", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
-    val safeSelectedEpisodeIndex = selectedEpisodeIndex.coerceIn(0, episodes.lastIndex)
+    val safeSelectedEpisodeIndex = selectedEpisodeIndex.coerceIn(0, episodes.lastIndex.coerceAtLeast(0))
     val gridState = rememberLazyGridState()
     val focusRequesters = remember(episodes.map { it.title }) {
         List(episodes.size) { FocusRequester() }
     }
 
-    LaunchedEffect(safeSelectedEpisodeIndex) {
+    val headerCount = if (header == null) 0 else 1
+    LaunchedEffect(safeSelectedEpisodeIndex, episodes.isNotEmpty()) {
+        if (episodes.isEmpty()) return@LaunchedEffect
         withFrameNanos { }
-        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == safeSelectedEpisodeIndex }) {
-            gridState.scrollToItem(safeSelectedEpisodeIndex)
+        if (header != null && safeSelectedEpisodeIndex == 0 &&
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+        ) return@LaunchedEffect
+        val gridIndex = safeSelectedEpisodeIndex + headerCount
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == gridIndex }) {
+            gridState.scrollToItem(gridIndex)
         }
         withFrameNanos { }
         runCatching {
@@ -353,46 +379,66 @@ private fun EpisodeGrid(
 
     val textStyle = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading)
     val textMeasurer = rememberTextMeasurer()
-    val spacing = 12.dp
     val density = LocalDensity.current
     val gapWidth = with(density) { spacing.roundToPx() }
     val horizontalPadding = with(density) { EpisodeButtonHorizontalPadding.roundToPx() } * 2
     val verticalPadding = with(density) { EpisodeButtonVerticalPadding.roundToPx() } * 2
     val baseWidth = TvLayout.EpisodeGridMinWidth
     val baseWidthPx = with(density) { baseWidth.roundToPx() }
+    val pagePaddingPx = with(density) { pagePadding.roundToPx() }
     val titles = remember(episodes) { episodes.map { it.title }.distinct() }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val gridWidth = constraints.maxWidth
+        val gridWidth = (constraints.maxWidth - 2 * pagePaddingPx).coerceAtLeast(1)
         val (columnCount, textHeight) = remember(
             titles, textMeasurer, textStyle, gridWidth, baseWidthPx, gapWidth, horizontalPadding,
         ) {
             val unwrappedSizes = titles.map { title ->
                 textMeasurer.measure(title, style = textStyle, softWrap = false).size
             }
-            val widest = unwrappedSizes.maxOf { it.width } + horizontalPadding
+            val widest = (unwrappedSizes.maxOfOrNull { it.width } ?: 0) + horizontalPadding
             // Cap the requested width near two standard cells; longer titles can wrap.
             val desiredWidth = widest.coerceIn(baseWidthPx, baseWidthPx * 2 + gapWidth)
             val columns = ((gridWidth + gapWidth) / (desiredWidth + gapWidth)).coerceAtLeast(1)
             val cellWidth = (gridWidth - gapWidth * (columns - 1)) / columns
             val textWidth = (cellWidth - horizontalPadding).coerceAtLeast(1)
-            val tallest = unwrappedSizes.indices.maxOf { index ->
+            val tallest = unwrappedSizes.indices.maxOfOrNull { index ->
                 val unwrapped = unwrappedSizes[index]
                 if (unwrapped.width <= textWidth) unwrapped.height else {
                     textMeasurer.measure(titles[index], style = textStyle, constraints = Constraints(maxWidth = textWidth))
                         .size.height
                 }
             }
-            columns to tallest
+            columns to (tallest ?: 0)
         }
         val buttonHeight = with(density) { (textHeight + verticalPadding).toDp() }.coerceAtLeast(48.dp)
+        if (backdrop != null) {
+            backdrop(Modifier.matchParentSize().graphicsLayer {
+                val headerOffset = gridState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.key == DetailGridHeaderKey }?.offset?.y
+                translationY = headerOffset?.toFloat() ?: 0f
+                alpha = if (headerOffset != null) 1f else 0f
+            })
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
             state = gridState,
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(start = pagePadding, end = pagePadding, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(spacing),
             verticalArrangement = Arrangement.spacedBy(spacing),
             modifier = Modifier.fillMaxSize(),
         ) {
+            if (header != null) {
+                item(key = DetailGridHeaderKey, span = { GridItemSpan(maxLineSpan) }) { header() }
+            }
+            if (episodes.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "当前播放源暂无剧集",
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             itemsIndexed(
                 items = episodes,
                 key = { index, episode -> "$index-${episode.url}" },

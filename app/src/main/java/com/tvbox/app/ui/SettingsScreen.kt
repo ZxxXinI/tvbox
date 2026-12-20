@@ -119,6 +119,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                 when (theme) {
                     TvTheme.Default -> "顶部快捷入口"
                     TvTheme.Cinema -> "左侧导航和影院布局"
+                    TvTheme.Immersive -> "大屏轮播推荐和分区片单"
                 }
             },
         )

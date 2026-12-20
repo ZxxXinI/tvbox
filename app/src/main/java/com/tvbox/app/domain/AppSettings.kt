@@ -85,6 +85,7 @@ enum class TvTheme(
 ) {
     Default("default", "默认主题"),
     Cinema("cinema", "影院主题"),
+    Immersive("immersive", "沉浸主题"),
     ;
 
     companion object {

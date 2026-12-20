@@ -59,6 +59,7 @@ import com.tvbox.app.domain.observe
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.LiveChannelCatalog
 import com.tvbox.app.domain.Movie
+import com.tvbox.app.domain.PagedMovies
 import com.tvbox.app.domain.PlaybackAgent
 import com.tvbox.app.domain.PlaybackAgentDecision
 import com.tvbox.app.domain.PlaybackBufferSettings
@@ -102,6 +103,7 @@ import kotlin.coroutines.ContinuationInterceptor
 
 enum class TvScreen {
     Home,
+    ImmersiveCatalog,
     History,
     Search,
     Detail,
@@ -154,6 +156,7 @@ data class TvBoxUiState(
     val doubanHotMovies: List<DoubanHotItem> = emptyList(),
     val doubanHotFallbackActive: Boolean = false,
     val homeNotice: String? = null,
+    val immersiveHomeNavigationVisible: Boolean = false,
     val resolvingDoubanHotId: String? = null,
     val page: Int = 1,
     val pageCount: Int = 1,
@@ -319,6 +322,10 @@ class TvBoxViewModel(
     val state: StateFlow<TvBoxUiState> = _state.asStateFlow()
 
     private var homeJob: Job? = null
+    private val _immersiveCatalog = MutableStateFlow<ImmersiveCatalogState?>(null)
+    internal val immersiveCatalog = _immersiveCatalog.asStateFlow()
+    private var immersiveCatalogJob: Job? = null
+    private var immersiveCatalogSession = 0L
     private var homeSourceProbeJob: Job? = null
     private var videoSourceSyncJob: Job? = null
     private var videoSourceSettingsLoaded = false
@@ -1792,6 +1799,7 @@ class TvBoxViewModel(
         retryDetailRequest = { openDetail(movieId, apiLineId) }
         val current = _state.value
         val returnScreen = when (current.screen) {
+            TvScreen.ImmersiveCatalog -> TvScreen.ImmersiveCatalog
             TvScreen.AiRecommend -> TvScreen.AiRecommend
             TvScreen.Search -> TvScreen.Search
             TvScreen.History -> TvScreen.History
@@ -2129,6 +2137,74 @@ class TvBoxViewModel(
         val settings = _state.value.appSettings.copy(theme = theme)
         saveSettings(settings)
         _state.update { it.copy(appSettings = settings) }
+    }
+
+    internal suspend fun loadImmersiveCatalogPage(apiLineId: String, typeIds: List<Int>, page: Int): PagedMovies =
+        repository.getMoviesByTypeIds(apiLineId, page, typeIds)
+
+    internal fun openImmersiveCatalog(shelf: ImmersiveShelf, selectedId: Int?) {
+        val current = _state.value
+        val source = current.selectedApiLine ?: return
+        val categories = current.categories.immersiveCategories(shelf)
+        if (categories.allIds.isEmpty() && shelf != ImmersiveShelf.All) return
+        _immersiveCatalog.value = ImmersiveCatalogState(
+            sessionId = ++immersiveCatalogSession, source = source, shelf = shelf, categories = categories,
+            selectedId = selectedId?.takeIf { id -> categories.tabs.any { it.id == id } },
+        )
+        _state.update { it.copy(screen = TvScreen.ImmersiveCatalog) }
+        loadImmersiveCatalog()
+    }
+
+    internal fun selectImmersiveCatalogType(id: Int?) {
+        val current = _immersiveCatalog.value ?: return
+        if (id == current.selectedId || (id != null && current.categories.tabs.none { it.id == id })) return
+        _immersiveCatalog.value = current.copy(selectedId = id, movies = emptyList(), nextPage = 1)
+        loadImmersiveCatalog(replace = true)
+    }
+
+    internal fun selectImmersiveCatalogFilters(filters: HomeCatalogFilters) {
+        val current = _immersiveCatalog.value ?: return
+        if (current.filters == filters || !current.source.homeFilterSupport().accepts(filters)) return
+        _immersiveCatalog.value = current.copy(filters = filters, movies = emptyList(), nextPage = 1)
+        loadImmersiveCatalog(replace = true)
+    }
+
+    internal fun loadImmersiveCatalog(replace: Boolean = false) {
+        val current = _immersiveCatalog.value ?: return
+        val page = current.nextPage ?: return
+        if (current.loading && !replace) return
+        immersiveCatalogJob?.cancel()
+        _immersiveCatalog.value = current.copy(loading = true, error = null)
+        immersiveCatalogJob = viewModelScope.launch {
+            try {
+                val result = repository.getMoviesByTypeIds(
+                    current.source.id, page, current.selectedId?.let(::listOf) ?: current.categories.allIds,
+                    current.filters,
+                )
+                currentCoroutineContext().ensureActive()
+                val movies = (current.movies + result.movies).distinctBy { it.apiLineId to it.id }
+                _immersiveCatalog.value = current.copy(
+                    movies = movies,
+                    facets = if (current.filters.isActive) current.facets else current.facets.observe(
+                        result.movies, current.shelf.facetKind, current.source.homeFilterSupport(),
+                    ),
+                    nextPage = (page + 1).takeIf {
+                        result.page == page && page < result.pageCount && movies.size > current.movies.size
+                    },
+                    loading = false,
+                    error = null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                _immersiveCatalog.value = current.copy(loading = false, error = failure.userMessage())
+            }
+        }
+    }
+
+    internal fun setImmersiveHomeNavigationVisible(show: Boolean) {
+        _state.update { it.copy(immersiveHomeNavigationVisible = show) }
     }
 
     fun updateShowShortcutKeyHints(show: Boolean) {
@@ -2550,6 +2626,7 @@ class TvBoxViewModel(
     fun retryCurrent() {
         when (_state.value.screen) {
             TvScreen.Home -> refreshHome(forceRefresh = true)
+            TvScreen.ImmersiveCatalog -> loadImmersiveCatalog()
             TvScreen.History -> loadHistory()
             TvScreen.Search -> retrySearch()
             TvScreen.Detail -> if (_state.value.detailError != null) retryDetailRequest?.invoke()
@@ -2584,6 +2661,12 @@ class TvBoxViewModel(
                 detailJob?.cancel()
                 retryDetailRequest = null
                 _state.update { it.copy(screen = it.detailReturnScreen) }
+                true
+            }
+            TvScreen.ImmersiveCatalog -> {
+                immersiveCatalogJob?.cancel()
+                _immersiveCatalog.value = null
+                _state.update { it.copy(screen = TvScreen.Home) }
                 true
             }
             TvScreen.Settings -> {

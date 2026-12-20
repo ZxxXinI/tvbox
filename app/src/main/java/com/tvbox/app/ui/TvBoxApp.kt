@@ -145,7 +145,9 @@ fun TvBoxApp(
             )
         }
         val picker = state.homeSourcePicker
-        if (state.screen == TvScreen.Home && picker == null && !state.updateDialogVisible) {
+        if (state.screen == TvScreen.Home && picker == null && !state.updateDialogVisible &&
+            !state.immersiveHomeNavigationVisible
+        ) {
             HomeExitPrompt(Modifier.align(Alignment.BottomCenter))
         }
         if (picker != null) {
@@ -249,6 +251,7 @@ private fun TvBoxScreen(
         CompositionLocalProvider(LocalShowShortcutKeyHints provides showShortcutKeyHints) {
             when (state.screen) {
                 TvScreen.Home -> HomeScreen(state = state, actions = actions)
+                TvScreen.ImmersiveCatalog -> ImmersiveCatalogScreen(state = state, actions = actions)
                 TvScreen.History -> HistoryScreen(state = state, actions = actions)
                 TvScreen.Search -> SearchScreen(state = state, actions = actions)
                 TvScreen.Detail -> DetailScreen(state = state, actions = actions)
@@ -368,6 +371,10 @@ private fun HomeScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    if (state.appSettings.theme == TvTheme.Immersive) {
+        ImmersiveHomeScreen(state = state, actions = actions)
+        return
+    }
     PageSurface { padding ->
         val homePadding = if (state.appSettings.theme == TvTheme.Default) {
             PaddingValues(start = TvDimens.PageHorizontalPadding, top = 20.dp, end = TvDimens.PageHorizontalPadding)
