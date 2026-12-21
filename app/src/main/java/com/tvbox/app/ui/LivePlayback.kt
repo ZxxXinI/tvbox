@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -17,6 +18,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
+import com.tvbox.app.data.LiveStreamTypeProbe
+import com.tvbox.app.data.ResolvedLiveStream
 import com.tvbox.app.domain.LiveChannelLine
 import com.tvbox.app.domain.LiveFailure
 import com.tvbox.app.domain.LivePlaybackWatchdog
@@ -32,6 +35,9 @@ private object LiveLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
         if (loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST &&
             (status == 401 || status == 403 || status == 404 || status == 410)
         ) return C.TIME_UNSET
+        if (loadErrorInfo.exception is ParserException && loadErrorInfo.errorCount <= 2) {
+            return 500L
+        }
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
@@ -58,9 +64,16 @@ internal suspend fun ExoPlayer.playLiveAttempt(
     mp2: Mp2Audio,
     onStable: () -> Unit,
 ): LiveFailure {
-    val mime = if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType
-    val item = MediaItem.Builder().setMediaId(mediaId).setUri(line.url).setMimeType(mime).build()
-    val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(line.headers)
+    val resolved = if (forceHls || line.mimeType != null) {
+        ResolvedLiveStream(line.url, if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType)
+    } else {
+        LiveStreamTypeProbe.resolve(line.url, line.headers)
+    }
+    val mime = resolved.mimeType
+    val item = MediaItem.Builder().setMediaId(mediaId).setUri(resolved.url).setMimeType(mime).build()
+    val http = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+        .setDefaultRequestProperties(line.headers)
     val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
         .setLoadErrorHandlingPolicy(LiveLoadErrorPolicy)
     val mediaSource = try {
