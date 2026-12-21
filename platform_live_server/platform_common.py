@@ -2,10 +2,109 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import re
+import socket
+import threading
+import time
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Sequence, TypeVar
 from urllib.parse import urlparse
+
+_CandidateT = TypeVar("_CandidateT")
+
+_PCDN_HOST_MARKERS = (
+    "mcdn",
+    "mountaintoys.cn",
+    "szbdyd.com",
+    "pcdn",
+    "bcache",
+)
+_SKIP_PROBE_HOSTS = ("example.com", "localhost", "127.0.0.1", "0.0.0.0")
+_SPEED_CACHE_TTL_SECONDS = 300.0
+_CACHE_LOCK = threading.Lock()
+_TCP_RTT_CACHE: dict[tuple[str, int], tuple[float, float]] = {}
+
+
+def is_pcdn_url(url: str) -> bool:
+    """识别常见限速 PCDN / 边缘节点域名，优先使用官方 CDN 镜像。"""
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return False
+    return any(marker in host for marker in _PCDN_HOST_MARKERS)
+
+
+def _should_skip_probe(host: str) -> bool:
+    lower = host.lower()
+    return not lower or lower in _SKIP_PROBE_HOSTS or lower.endswith((".example", ".invalid", ".test", ".local"))
+
+
+def _probe_tcp_rtt_ms(url: str, timeout: float) -> float:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if _should_skip_probe(host):
+        return float("inf")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    key = (host, port)
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _TCP_RTT_CACHE.get(key)
+        if cached and cached[0] > now:
+            return cached[1]
+    rtt_ms = float("inf")
+    start = time.monotonic()
+    sock: socket.socket | None = None
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if infos:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(timeout)
+            sock.connect(infos[0][4])
+            rtt_ms = (time.monotonic() - start) * 1000.0
+    except Exception:
+        rtt_ms = float("inf")
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    with _CACHE_LOCK:
+        _TCP_RTT_CACHE[key] = (time.monotonic() + _SPEED_CACHE_TTL_SECONDS, rtt_ms)
+    return rtt_ms
+
+
+def rank_live_candidates_by_speed(
+    candidates: Sequence[_CandidateT],
+    timeout: float = 0.8,
+) -> tuple[_CandidateT, ...]:
+    """对直播流候选节点按速度优先排序：官方 CDN 优先于 PCDN，同级按 IPv4 TCP 建连延迟升序（不消耗一次性流 token）。"""
+    items = tuple(candidates)
+    if len(items) <= 1:
+        return items
+
+    unique_urls = list(dict.fromkeys(getattr(c, "url", "") for c in items if getattr(c, "url", "")))
+    rtts: dict[str, float] = {}
+    if unique_urls:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(unique_urls))) as pool:
+            future_map = {pool.submit(_probe_tcp_rtt_ms, u, timeout): u for u in unique_urls}
+            for future, u in future_map.items():
+                try:
+                    rtts[u] = future.result()
+                except Exception:
+                    rtts[u] = float("inf")
+
+    return tuple(
+        c
+        for _, c in sorted(
+            enumerate(items),
+            key=lambda pair: (
+                1 if is_pcdn_url(getattr(pair[1], "url", "")) else 0,
+                rtts.get(getattr(pair[1], "url", ""), float("inf")),
+                pair[0],
+            ),
+        )
+    )
 
 
 class PlatformResolverError(RuntimeError):
