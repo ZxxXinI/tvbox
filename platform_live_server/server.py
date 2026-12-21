@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import threading
 import time
 import traceback
@@ -18,6 +19,16 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import requests
+
+# 国内部分宽带 IPv6 TCP 443 不可达，requests/urllib3 默认逐个尝试 IPv6 会卡几十秒才回退 IPv4；
+# 默认强制走 IPv4（如需恢复 IPv6 可设环境变量 TVBOX_ALLOW_IPV6=1）。
+if os.environ.get("TVBOX_ALLOW_IPV6") != "1":
+    try:
+        import urllib3.util.connection as _urllib3_cn
+
+        _urllib3_cn.allowed_gai_family = lambda: socket.AF_INET
+    except Exception:
+        pass
 
 from bilibili_resolver import BilibiliResolver
 from douyin_resolver import DouyinResolver
@@ -36,6 +47,7 @@ from platform_common import (
 
 
 CATALOG_PATH = Path(__file__).with_name("catalog.json")
+CATEGORY_CACHE_SECONDS = 600
 SERVICE_NAME = "tvbox-platform-live"
 SERVICE_VERSION = 4
 
@@ -153,6 +165,8 @@ class LiveService:
     def __init__(self, catalog_path: Path, cache_seconds: int, request_timeout_seconds: int):
         self.catalog_path = catalog_path
         self.cache = StreamCache(cache_seconds=cache_seconds)
+        self._category_cache: dict[str, tuple[float, dict[str, object]]] = {}
+        self._category_cache_lock = threading.Lock()
         self.adapters = {
             "douyu": DouyuAdapter(request_timeout_seconds),
             "huya": HuyaResolver(
@@ -189,8 +203,13 @@ class LiveService:
 
     def categories(self, site: str) -> dict[str, object]:
         adapter = self._adapter(site)
+        now = time.monotonic()
+        with self._category_cache_lock:
+            cached = self._category_cache.get(adapter.site_id)
+            if cached is not None and cached[0] > now:
+                return cached[1]
         parent_categories, categories = adapter.get_category_tree()
-        return {
+        payload: dict[str, object] = {
             "site": adapter.site_id,
             "parentCategories": [
                 {
@@ -211,6 +230,9 @@ class LiveService:
                 for category in categories
             ],
         }
+        with self._category_cache_lock:
+            self._category_cache[adapter.site_id] = (time.monotonic() + CATEGORY_CACHE_SECONDS, payload)
+        return payload
 
     def rooms(self, site: str, category_id: str, page: int) -> dict[str, object]:
         adapter = self._adapter(site)

@@ -9,7 +9,7 @@ import random
 import re
 import struct
 import time
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
 
 import requests
 
@@ -148,6 +148,99 @@ class HuyaResolver:
 
     def resolve(self, room_input: str) -> ResolvedLiveStream:
         room_id = self._parse_room_id(room_input)
+        try:
+            return self._resolve_via_mp(room_id)
+        except PlatformResolverError as error:
+            if "未开播" in str(error):
+                raise
+        return self._resolve_via_html(room_id)
+
+    def _resolve_via_mp(self, room_id: str) -> ResolvedLiveStream:
+        data = self._get_mp_room_info(room_id)
+        live_status = text(data.get("liveStatus")).upper()
+        live_data = data.get("liveData") if isinstance(data.get("liveData"), dict) else {}
+        title = text(live_data.get("introduction") or live_data.get("roomName"), f"虎牙直播 {room_id}")
+        if live_status and live_status != "ON":
+            raise PlatformResolverError(f"房间未开播：{title}")
+        stream_root = data.get("stream") if isinstance(data.get("stream"), dict) else {}
+        raw_lines = stream_root.get("baseSteamInfoList") if isinstance(stream_root.get("baseSteamInfoList"), list) else []
+        uid = positive_int(live_data.get("uid")) or random.randint(12340000, 12349999)
+        bit_rate = positive_int(live_data.get("bitRate"))
+        quality = f"蓝光{bit_rate // 1000}M" if bit_rate >= 4000 else "原画"
+        candidates: list[LiveStreamCandidate] = []
+        for line in raw_lines:
+            if not isinstance(line, dict):
+                continue
+            base_url = text(line.get("sFlvUrl")).rstrip("/")
+            stream_name = text(line.get("sStreamName"))
+            anti_code = text(line.get("sFlvAntiCode"))
+            if not base_url or not stream_name or not anti_code:
+                continue
+            try:
+                signed = self._build_mp_anti_code(stream_name, anti_code, uid)
+            except (PlatformResolverError, ValueError, KeyError):
+                continue
+            url = f"{base_url}/{stream_name}.flv?{signed}"
+            candidates.append(LiveStreamCandidate(text(line.get("sCdnType"), "默认"), url, "flv"))
+        candidates = list(unique_candidates(candidates))
+        if not candidates:
+            raise PlatformResolverError("虎牙未返回可播放地址")
+        resolved_room_id = text(live_data.get("profileRoom"), room_id)
+        return ResolvedLiveStream(
+            room_id=resolved_room_id,
+            title=title,
+            anchor=text(live_data.get("nick")),
+            quality=quality,
+            candidates=tuple(candidates),
+            headers={"Referer": f"https://www.huya.com/{resolved_room_id}", "User-Agent": USER_AGENT},
+        )
+
+    def _get_mp_room_info(self, room_id: str) -> dict:
+        payload = self._get_json(
+            "https://mp.huya.com/cache.php",
+            params={"m": "Live", "do": "profileRoom", "roomid": room_id},
+            mobile=True,
+        )
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise PlatformResolverError("虎牙 mp 接口未返回有效房间信息")
+        return data
+
+    @staticmethod
+    def _build_mp_anti_code(stream: str, anti_code: str, uid: int) -> str:
+        values = parse_qs(anti_code, keep_blank_values=True)
+        if "fm" not in values:
+            raise PlatformResolverError("虎牙 mp anti-code 缺少 fm")
+        fm = base64.b64decode(values["fm"][0]).decode("utf-8")
+        ws_time = hex(int(time.time()) + 21600)[2:]
+        seq_id = str(uid + int(time.time() * 1000))
+        ctype = values.get("ctype", ["tars_mp"])[0]
+        fs = values.get("fs", ["bgct"])[0]
+        t = values.get("t", ["102"])[0]
+        h1 = hashlib.md5(f"{seq_id}|{ctype}|{t}".encode("utf-8")).hexdigest()
+        raw = (
+            fm.replace("$0", str(uid))
+            .replace("$1", stream)
+            .replace("$2", h1)
+            .replace("$3", ws_time)
+        )
+        ws_secret = hashlib.md5(raw.encode("utf-8")).hexdigest()
+        return urlencode(
+            {
+                "wsSecret": ws_secret,
+                "wsTime": ws_time,
+                "seqid": seq_id,
+                "ctype": ctype,
+                "ver": "1",
+                "fs": fs,
+                "t": t,
+                "u": str(uid),
+                "sdk_sid": str(int(time.time() * 1000)),
+                "codec": "264",
+            },
+        )
+
+    def _resolve_via_html(self, room_id: str) -> ResolvedLiveStream:
         html, room_info = self._get_room_info(room_id)
         root = room_info.get("roomInfo") if isinstance(room_info, dict) else None
         if not isinstance(root, dict):
