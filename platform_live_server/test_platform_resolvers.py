@@ -15,6 +15,17 @@ from server import LiveService, StreamCache
 
 
 class BilibiliResolverTest(unittest.TestCase):
+    def test_returned_qn_matches_every_playable_candidate(self):
+        play_url = {"stream": [{"format": [{"codec": [
+            {"current_qn": 10000, "base_url": "/missing.flv", "url_info": []},
+            {"current_qn": 250, "base_url": "/lower.flv", "url_info": [{"host": "https://a.example"}]},
+            {"current_qn": 400, "base_url": "/best.flv", "url_info": [{"host": "https://b.example"}]},
+        ]}]}]}
+        candidates, qn = BilibiliResolver._extract_quality_candidates(play_url)
+        self.assertEqual(qn, 400)
+        self.assertEqual([candidate.url for candidate in candidates], ["https://b.example/best.flv"])
+        self.assertEqual(BilibiliResolver._extract_quality_candidates({}), ((), 0))
+
     def test_category_id_keeps_parent_area(self):
         resolver = BilibiliResolver()
         resolver._get_json = Mock(return_value={
@@ -82,6 +93,45 @@ class HuyaResolverTest(unittest.TestCase):
 
 
 class DouyinResolverTest(unittest.TestCase):
+    @staticmethod
+    def _room_with_tiers(tiers):
+        qualities = [{"name": name, "level": level, "sdk_key": key} for name, level, key, _, _, _ in tiers]
+        data = {
+            key: {"main": {"flv": url, "sdk_params": json.dumps({"resolution": res, "vbitrate": rate})}}
+            for _, _, key, url, res, rate in tiers
+        }
+        return {"stream_url": {"live_core_sdk_data": {"pull_data": {
+            "options": {"qualities": qualities}, "stream_data": json.dumps({"data": data}),
+        }}}}
+
+    def test_picks_real_best_tier_not_downgraded_origin(self):
+        room = self._room_with_tiers([
+            ("原画", 5, "origin", "http://a/s_hd.flv", "1280x720", 6000000),  # 未登录被降成超清
+            ("蓝光", 4, "uhd", "http://a/s_uhd.flv", "1920x1080", 8000000),
+            ("超清", 3, "hd", "http://a/s_hd.flv", "1280x720", 6000000),
+        ])
+        candidates, name = DouyinResolver()._extract_play_candidates(room)
+        self.assertEqual(name, "蓝光")
+        self.assertEqual(candidates[0].url, "http://a/s_uhd.flv")
+
+    def test_same_stream_uses_lower_tier_name(self):
+        room = self._room_with_tiers([
+            ("蓝光", 4, "origin", "http://a/s_hd.flv", "720x1280", 4000000),
+            ("超清", 3, "hd", "http://a/s_hd.flv", "720x1280", 4000000),
+            ("标清", 1, "ld", "http://a/s_ld.flv", "540x960", 1000000),
+        ])
+        _, name = DouyinResolver()._extract_play_candidates(room)
+        self.assertEqual(name, "超清")
+
+    def test_missing_metadata_uses_declared_tier_order(self):
+        room = self._room_with_tiers([
+            ("原画", 5, "origin", "https://a.example/original.flv", None, None),
+            ("标清", 1, "ld", "https://a.example/lower.flv", "540x960", 1000000),
+        ])
+        candidates, name = DouyinResolver()._extract_play_candidates(room)
+        self.assertEqual(name, "原画")
+        self.assertEqual(candidates[0].url, "https://a.example/original.flv")
+
     def test_escaped_category_data(self):
         html = r'''<html>\"categoryData\":[{\"partition\":{\"id_str\":\"1\",\"type\":\"1\",\"title\":\"游戏\"},\"sub_partition\":[{\"partition\":{\"id_str\":\"2\",\"type\":\"1\",\"title\":\"网游\"}}]}]</html>'''
         resolver = DouyinResolver()
