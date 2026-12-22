@@ -1836,10 +1836,11 @@ class TvBoxViewModel(
         }
         detailJob = viewModelScope.launch {
             var receivedPrimary = false
+            var showingCachedPreview = false
             try {
                 repository.getDetailProgressively(apiLineId = apiLineId, id = movieId).collect { update ->
                     currentCoroutineContext().ensureActive()
-                    if (receivedPrimary) {
+                    if (receivedPrimary && !showingCachedPreview) {
                         _state.update { it.appendDetailSources(update) }
                     } else {
                         _state.update { state ->
@@ -1857,12 +1858,15 @@ class TvBoxViewModel(
                             )
                         }
                         receivedPrimary = true
+                        showingCachedPreview = update.cachedPreview
                     }
                 }
                 if (!receivedPrimary) {
                     _state.update {
                         it.copy(detailLoading = false, detailError = "影片详情不存在")
                     }
+                } else if (showingCachedPreview) {
+                    _state.update { it.copy(detailTotalSources = 0) }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -2150,8 +2154,11 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
-    internal suspend fun loadImmersiveCatalogPage(apiLineId: String, typeIds: List<Int>, page: Int): PagedMovies =
-        repository.getMoviesByTypeIds(apiLineId, page, typeIds)
+    internal suspend fun cachedImmersiveHomePreview(apiLineId: String, typeIds: List<Int>): PagedMovies? =
+        repository.getCachedHomePage(apiLineId, previewTypeIds = typeIds)
+
+    internal suspend fun loadImmersiveHomePreview(apiLineId: String, typeIds: List<Int>, forceRefresh: Boolean): PagedMovies =
+        repository.getHomePreview(apiLineId, typeIds, forceRefresh)
 
     internal fun openImmersiveCatalog(shelf: ImmersiveShelf, selectedId: Int?) {
         val current = _state.value
@@ -2743,7 +2750,7 @@ class TvBoxViewModel(
             if (current.isShowingDoubanHot) {
                 loadDoubanHotPage(current, nextPage, reset, forceRefresh)
             } else {
-                loadCatalogHomePage(current, nextPage, reset)
+                loadCatalogHomePage(current, nextPage, reset, forceRefresh = forceRefresh)
             }
         }
     }
@@ -2779,7 +2786,12 @@ class TvBoxViewModel(
         forceRefresh: Boolean,
     ): Unit = coroutineScope {
         val categoryRequest = if (reset) {
-            async { repository.getHomeCategoriesOrNull(current.selectedApiLineId) }
+            async {
+                repository.getHomeCategoriesOrNull(current.selectedApiLineId, forceRefresh)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: current.categories.takeIf { it.isNotEmpty() }
+                    ?: repository.getCachedHomePage(current.selectedApiLineId)?.categories
+            }
         } else {
             null
         }
@@ -2806,6 +2818,7 @@ class TvBoxViewModel(
                 reset = true,
                 fromDouban = true,
                 doubanUnavailable = doubanUnavailable,
+                forceRefresh = forceRefresh,
             )
         } else if (result == null) {
             _state.update {
@@ -2838,7 +2851,23 @@ class TvBoxViewModel(
         reset: Boolean,
         fromDouban: Boolean = false,
         doubanUnavailable: Boolean = false,
+        forceRefresh: Boolean = false,
     ) {
+        val useHomeSnapshot = reset && current.selectedCategoryId == null &&
+            current.selectedParentCategoryId == null && !current.homeCatalogFilters.isActive
+        val snapshot = if (useHomeSnapshot) repository.getCachedHomePage(current.selectedApiLineId) else null
+        currentCoroutineContext().ensureActive()
+        if (snapshot != null) {
+            _state.update {
+                it.copy(
+                    categories = snapshot.categories.ifEmpty { it.categories },
+                    movies = snapshot.movies,
+                    total = snapshot.total,
+                    homeLoading = false,
+                    doubanHotFallbackActive = fromDouban || it.doubanHotFallbackActive,
+                )
+            }
+        }
         val result = try {
             val selectedTypeId = current.selectedCategoryId
             val parentTypeIds = current.childCategoryIdsForSelectedParent()
@@ -2866,7 +2895,9 @@ class TvBoxViewModel(
                     page = nextPage,
                     typeId = current.selectedParentCategoryId,
                 )
-                reset -> repository.loadAvailableHomeCatalog(current.selectedApiLineId)
+                reset -> repository.loadAvailableHomeCatalog(
+                    current.selectedApiLineId, forceRefresh = forceRefresh || snapshot != null,
+                )
                 else -> repository.getHomeCatalogMovies(current.selectedApiLineId, nextPage)
             }
         } catch (error: CancellationException) {
@@ -2874,7 +2905,8 @@ class TvBoxViewModel(
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             _state.update {
-                if (reset) it.copy(homeLoading = false, homeError = error.userMessage())
+                if (snapshot != null) it.copy(homeNotice = "暂时无法更新，已显示上次加载的影片")
+                else if (reset) it.copy(homeLoading = false, homeError = error.userMessage())
                 else it.copy(loadingMore = false, homeLoadMoreFailed = true)
             }
             return
@@ -2882,7 +2914,8 @@ class TvBoxViewModel(
         currentCoroutineContext().ensureActive()
         if (result == null) {
             _state.update {
-                it.copy(
+                if (snapshot != null) it.copy(homeNotice = "暂时无法更新，已显示上次加载的影片")
+                else it.copy(
                     homeLoading = false,
                     loadingMore = false,
                     doubanHotFallbackActive = fromDouban || it.doubanHotFallbackActive,
@@ -2894,9 +2927,9 @@ class TvBoxViewModel(
 
         val lineChanged = result.apiLine.id != current.selectedApiLineId
         val categories = result.categories.ifEmpty {
-            val existing = if (lineChanged) emptyList() else current.categories
-            if (reset && existing.isEmpty()) {
-                repository.getHomeCategoriesOrNull(result.apiLine.id).orEmpty()
+            val existing = if (lineChanged) emptyList() else snapshot?.categories.orEmpty().ifEmpty { current.categories }
+            if (reset && (existing.isEmpty() || forceRefresh)) {
+                repository.getHomeCategoriesOrNull(result.apiLine.id, forceRefresh).orEmpty().ifEmpty { existing }
             } else {
                 existing
             }

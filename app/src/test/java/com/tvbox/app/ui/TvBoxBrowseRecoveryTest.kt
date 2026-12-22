@@ -77,6 +77,44 @@ import org.junit.Test
 
 class TvBoxBrowseRecoveryTest {
     @Test
+    fun coldHomeShowsSavedFirstPageAndKeepsItWhenRefreshFails() = runBlocking {
+        val cached = PagedMovies(1, 3, 20, apiLine, listOf(category), listOf(movie(10)))
+        val firstRefreshStarted = CompletableDeferred<Unit>()
+        val failRefresh = CompletableDeferred<Unit>()
+        val freshPage = CompletableDeferred<PagedMovies>()
+        val repository = Movies().apply {
+            cachedHomePage = cached
+            catalog = {
+                if (!firstRefreshStarted.isCompleted) {
+                    firstRefreshStarted.complete(Unit)
+                    failRefresh.await()
+                    throw IOException("Source temporarily unavailable")
+                }
+                freshPage.await()
+            }
+        }
+
+        withViewModel(movies = repository, settings = Settings(AppSettings(
+            homeSourcePromptHandled = true, showDoubanHot = false,
+        ))) { vm ->
+            withTimeout(2_000L) { firstRefreshStarted.await() }
+            val shown = vm.await { !it.homeLoading && it.movies == cached.movies }
+            assertFalse(shown.canLoadMore)
+
+            failRefresh.complete(Unit)
+            val fallback = vm.await { it.homeNotice?.contains("上次加载") == true }
+            assertEquals(cached.movies, fallback.movies)
+            assertNull(fallback.homeError)
+
+            vm.refreshHome(forceRefresh = true)
+            freshPage.complete(cached.copy(movies = listOf(movie(11))))
+            val refreshed = vm.await { it.movies.singleOrNull()?.id == 11 }
+            assertNull(refreshed.homeNotice)
+            assertTrue(refreshed.canLoadMore)
+        }
+    }
+
+    @Test
     fun liveChannelStartsFromItsLastStableLineAfterSwitchingAndReloading() = runBlocking {
         val news = LiveChannel(1, "Local", "News", (1..4).map { LiveChannelLine("Line $it", "https://test.invalid/$it") })
         val sports = news.copy(number = 2, name = "Sports")
@@ -1063,6 +1101,7 @@ class TvBoxBrowseRecoveryTest {
         var catalog: suspend (Int) -> PagedMovies =
             { page -> PagedMovies(page, 1, 1, apiLine, listOf(category), listOf(movie())) }
         var filteredCatalog: (suspend (Int, List<Int>, HomeCatalogFilters) -> PagedMovies)? = null
+        var cachedHomePage: PagedMovies? = null
         var probe: suspend (String) -> PagedMovies = { catalog(1) }
         var resumeCandidates: ((WatchHistoryItem) -> Flow<Movie>)? = null
         var detail: (String, Int) -> Flow<MovieDetailUpdate> = { _, _ -> emptyFlow() }
@@ -1071,6 +1110,8 @@ class TvBoxBrowseRecoveryTest {
 
         override fun updateCustomApiLines(customApiLines: List<ApiLine>) = Unit
         override suspend fun getCategories(apiLineId: String) = listOf(category)
+        override suspend fun getCachedHomePage(apiLineId: String, previewTypeIds: List<Int>?) =
+            cachedHomePage?.takeIf { it.apiLine.id == apiLineId && previewTypeIds == null }
         override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?) = catalog(page)
         override suspend fun getMoviesByTypeIds(
             apiLineId: String,

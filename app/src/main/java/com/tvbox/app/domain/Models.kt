@@ -2,6 +2,7 @@
 
 import kotlinx.serialization.Serializable
 
+@Serializable
 data class Category(
     val id: Int,
     val parentId: Int,
@@ -15,6 +16,7 @@ data class ApiLine(
     val baseUrls: List<String>,
 )
 
+@Serializable
 data class Movie(
     val id: Int,
     val apiLineId: String,
@@ -49,6 +51,7 @@ data class Movie(
     }
 }
 
+@Serializable
 data class PlaySource(
     val name: String,
     val episodes: List<PlayEpisode>,
@@ -58,11 +61,13 @@ data class PlaySource(
     val movieId: Int? = null,
 )
 
+@Serializable
 data class PlayEpisode(
     val title: String,
     val url: String,
 )
 
+@Serializable
 data class PagedMovies(
     val page: Int,
     val pageCount: Int,

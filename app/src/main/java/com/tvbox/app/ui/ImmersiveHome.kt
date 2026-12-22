@@ -1,5 +1,6 @@
 package com.tvbox.app.ui
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +68,7 @@ import kotlinx.coroutines.flow.collect
 
 private val movieTypes = setOf("动作片", "喜剧片", "科幻片", "恐怖片", "爱情片", "剧情片", "战争片", "奇幻片", "悬疑片")
 private val seriesTypes = setOf("国产剧", "大陆剧", "欧美剧", "香港剧", "港剧", "台湾剧", "台剧", "日本剧", "日剧", "韩国剧", "韩剧", "泰剧", "海外剧")
+private const val HeroRotationIntervalMillis = 10_000L
 
 internal enum class ImmersiveShelf(
     val title: String,
@@ -125,12 +127,19 @@ private fun loadShelf(
     var result by remember(sourceId, ids, retry, enabled) { mutableStateOf(ShelfPreview()) }
     LaunchedEffect(sourceId, ids, retry, enabled) {
         if (!enabled) return@LaunchedEffect
-        result = if (ids.isEmpty()) ShelfPreview(ShelfLoadStatus.Ready) else try {
-            ShelfPreview(ShelfLoadStatus.Ready, actions.loadImmersiveCatalogPage(sourceId, ids, 1).movies)
+        if (ids.isEmpty()) {
+            result = ShelfPreview(ShelfLoadStatus.Ready)
+            return@LaunchedEffect
+        }
+        val cached = actions.cachedImmersiveHomePreview(sourceId, ids)?.movies.orEmpty()
+        if (cached.isNotEmpty()) result = ShelfPreview(ShelfLoadStatus.Ready, cached)
+        result = try {
+            val movies = actions.loadImmersiveHomePreview(sourceId, ids, forceRefresh = retry > 0).movies
+            ShelfPreview(ShelfLoadStatus.Ready, movies.ifEmpty { cached })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            ShelfPreview(ShelfLoadStatus.Failed)
+            if (cached.isEmpty()) ShelfPreview(ShelfLoadStatus.Failed) else ShelfPreview(ShelfLoadStatus.Ready, cached)
         }
     }
     return result
@@ -222,6 +231,9 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val initialKey = remember { focus.lastKey }
     var restored by remember { mutableStateOf(false) }
     var heroIndex by rememberSaveable(sourceId) { mutableIntStateOf(0) }
+    var heroCardsFocused by remember { mutableStateOf(false) }
+    var heroDetailsFocused by remember { mutableStateOf(false) }
+    var browsingHeroCards by remember(sourceId) { mutableStateOf(false) }
     val navigationVisible = state.immersiveHomeNavigationVisible
     val navigationFocus = remember { FocusRequester() }
     var navigationWasVisible by remember { mutableStateOf(false) }
@@ -294,10 +306,18 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                 previousPosition = position
             }
     }
-    LaunchedEffect(currentHeroIndex, heroKeys, heroVisible, overlay, lifecycle) {
-        if (recommendations.size > 1 && heroVisible && !overlay && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) {
-            delay(5_000)
-            heroIndex = (currentHeroIndex + 1) % recommendations.size
+    LaunchedEffect(currentHeroIndex, heroKeys, heroVisible, overlay, lifecycle, browsingHeroCards, heroDetailsFocused) {
+        if (heroKeys.size <= 1 || !heroVisible || overlay || browsingHeroCards || heroDetailsFocused ||
+            !lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        ) return@LaunchedEffect
+        val nextIndex = (currentHeroIndex + 1) % heroKeys.size
+        while (true) {
+            delay(HeroRotationIntervalMillis)
+            // Keep the remote's Confirm target aligned with the artwork during idle rotation.
+            if (!heroCardsFocused || focus.request(heroKeys[nextIndex])) {
+                heroIndex = nextIndex
+                break
+            }
         }
     }
 
@@ -330,16 +350,35 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(ImmersiveBackground).onKeyEvent { event ->
-            if (event.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_MENU) {
-                false
-            } else {
-                if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
-                    actions.setImmersiveHomeNavigationVisible(!navigationVisible)
+        Modifier.fillMaxSize().background(ImmersiveBackground)
+            .onPreviewKeyEvent { event ->
+                if (heroVisible && !overlay && event.type == KeyEventType.KeyDown) {
+                    val code = event.nativeKeyEvent.keyCode
+                    val direction = when (code) {
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT -> -1
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                        else -> 0
+                    }
+                    if (heroCardsFocused && direction != 0 && heroKeys.isNotEmpty()) {
+                        browsingHeroCards = true
+                        val target = (currentHeroIndex + direction).coerceIn(heroKeys.indices)
+                        if (target != currentHeroIndex && focus.request(heroKeys[target])) heroIndex = target
+                        return@onPreviewKeyEvent true
+                    }
+                    if (heroDetailsFocused && code == AndroidKeyEvent.KEYCODE_DPAD_DOWN) browsingHeroCards = true
                 }
-                true
+                false
             }
-        },
+            .onKeyEvent { event ->
+                if (event.nativeKeyEvent.keyCode != AndroidKeyEvent.KEYCODE_MENU) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                        actions.setImmersiveHomeNavigationVisible(!navigationVisible)
+                    }
+                    true
+                }
+            },
     ) {
         val columns = immersiveColumns(maxWidth)
         val heroHeight = maxHeight
@@ -355,6 +394,11 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                     height = heroHeight,
                     focusModifier = { focus.modifier(heroKeys[it], 0) },
                     onSelected = { heroIndex = it },
+                    onCardRowFocus = { focused ->
+                        if (heroCardsFocused && !focused) browsingHeroCards = false
+                        heroCardsFocused = focused
+                    },
+                    onDetailsFocus = { heroDetailsFocused = it },
                     onOpen = {
                         focus.mark(heroKeys[it], 0)
                         heroIndex = it

@@ -52,8 +52,6 @@ import com.tvbox.app.domain.PlatformLiveCategory
 import com.tvbox.app.domain.PlatformLiveParentCategory
 import com.tvbox.app.domain.PlatformLiveSite
 import com.tvbox.app.domain.TvTheme
-import com.tvbox.app.ui.components.ErrorState
-import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.theme.TvColors
 
@@ -90,45 +88,42 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
     PageSurface { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val usePlatformRail = cinema && maxWidth >= 620.dp
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    if (cinema) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("TVBox", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(18.dp).background(TvColors.Border))
-                            Text("直播", style = MaterialTheme.typography.titleMedium, color = TvColors.TextSecondary)
-                        }
-                    } else {
-                        Text("直播", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    }
-                    if (!usePlatformRail) {
-                        PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxSize()) {
                 if (usePlatformRail) {
-                    HorizontalDivider(color = TvColors.Border)
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        PlatformLiveSiteRail(state, favorites, favoriteFocus, onSite, onFavorites)
-                        Box(Modifier.fillMaxHeight().width(1.dp).background(TvColors.Border))
-                        PlatformLiveBrowserContent(
-                            state, actions, cinema, favorites, restoreRoomFocus, onGroup, onCategory,
-                            Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp, top = 12.dp),
-                        )
+                    PlatformLiveSiteRail(state, favorites, favoriteFocus, onSite, onFavorites)
+                    Box(Modifier.fillMaxHeight().width(1.dp).background(TvColors.Border))
+                }
+                PlatformLiveRoomsPanel(
+                    state = state,
+                    actions = actions,
+                    favoritesMode = favorites,
+                    modifier = Modifier.weight(1f).fillMaxHeight().padding(start = if (usePlatformRail) 16.dp else 0.dp),
+                    restoreRoomFocus = restoreRoomFocus,
+                ) {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (cinema) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("TVBox", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                    Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(18.dp).background(TvColors.Border))
+                                    Text("直播", style = MaterialTheme.typography.titleMedium, color = TvColors.TextSecondary)
+                                }
+                            } else {
+                                Text("直播", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            }
+                            if (!usePlatformRail) PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (!usePlatformRail && state.platformLiveSites.isNotEmpty()) {
+                            PlatformLiveSiteTabs(state, favorites, onSite)
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        PlatformLiveBrowseFilters(state, actions, cinema, favorites, onGroup, onCategory)
                     }
-                } else {
-                    if (state.platformLiveSites.isNotEmpty()) {
-                        PlatformLiveSiteTabs(state, favorites, onSite)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    PlatformLiveBrowserContent(
-                        state, actions, cinema, favorites, restoreRoomFocus, onGroup, onCategory,
-                        Modifier.weight(1f).fillMaxWidth(),
-                    )
                 }
             }
         }
@@ -136,15 +131,13 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
 }
 
 @Composable
-private fun PlatformLiveBrowserContent(
+private fun PlatformLiveBrowseFilters(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
     cinema: Boolean,
     favorites: Boolean,
-    restoreRoomFocus: Boolean,
     onGroup: (PlatformLiveParentCategory) -> Unit,
     onCategory: (PlatformLiveCategory) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val site = state.platformLiveSelectedSite
     val group = state.platformLiveSelectedParentCategory
@@ -152,7 +145,7 @@ private fun PlatformLiveBrowserContent(
     val hasGroups = !favorites && state.platformLiveParentCategories.isNotEmpty()
     val showRooms = favorites || state.platformLiveDestination == PlatformLiveDestination.Rooms
 
-    Column(modifier) {
+    Column {
         if (hasGroups && !cinema) {
             Row(
                 modifier = Modifier.fillMaxWidth().focusGroup(),
@@ -181,24 +174,6 @@ private fun PlatformLiveBrowserContent(
         if (cinema && hasGroups) {
             Spacer(Modifier.height(5.dp))
             PlatformLiveCategoryTabs(state, onCategory, Modifier.fillMaxWidth())
-        }
-        when {
-            showRooms -> key(favorites, site?.id, category?.id) {
-                PlatformLiveRoomsPanel(
-                    state, actions, favoritesMode = favorites, modifier = Modifier.weight(1f),
-                    restoreRoomFocus = restoreRoomFocus,
-                )
-            }
-            state.platformLiveLoading -> LoadingState(
-                if (site == null) "正在加载直播平台" else "正在加载直播分类",
-                Modifier.weight(1f),
-            )
-            state.platformLiveError != null -> ErrorState(
-                state.platformLiveError, actions::refreshPlatformLive, Modifier.weight(1f),
-            )
-            else -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("选择直播分类", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
     }
 }

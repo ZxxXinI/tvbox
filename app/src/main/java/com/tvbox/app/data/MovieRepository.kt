@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 data class MultiSourceSearchUpdate(
     val movies: List<Movie>,
@@ -39,6 +40,7 @@ data class MovieDetailUpdate(
     val movie: Movie,
     val completedSources: Int,
     val totalSources: Int,
+    val cachedPreview: Boolean = false,
 )
 
 interface MovieRepository {
@@ -46,9 +48,17 @@ interface MovieRepository {
     fun updateCustomApiLines(customApiLines: List<ApiLine>)
     fun replaceDefaultApiLines(defaultApiLines: List<ApiLine>) = Unit
     suspend fun getCategories(apiLineId: String): List<Category>
+    suspend fun refreshHomeCategories(apiLineId: String): List<Category> = getCategories(apiLineId)
     suspend fun getMovies(apiLineId: String, page: Int, typeId: Int? = null, keyword: String? = null): PagedMovies
     suspend fun getHomeCatalogMovies(apiLineId: String, page: Int): PagedMovies =
         getMovies(apiLineId = apiLineId, page = page, typeId = homeCatalogTypeId(apiLineId))
+
+    suspend fun refreshHomeCatalog(apiLineId: String): PagedMovies = getHomeCatalogMovies(apiLineId, page = 1)
+
+    suspend fun getCachedHomePage(apiLineId: String, previewTypeIds: List<Int>? = null): PagedMovies? = null
+
+    suspend fun getHomePreview(apiLineId: String, typeIds: List<Int>, forceRefresh: Boolean = false): PagedMovies =
+        getMoviesByTypeIds(apiLineId, page = 1, typeIds = typeIds)
 
     suspend fun probeHomeCatalog(apiLineId: String): PagedMovies = getHomeCatalogMovies(apiLineId, page = 1)
 
@@ -88,12 +98,14 @@ class DefaultMovieRepository(
     private val builtInApiLines: List<ApiLine> = ApiLines.defaults,
     private val apiFactory: (String) -> MacCmsApi = MacCmsNetwork::api,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val homePageCache: HomePageCache? = null,
+    private val cacheRandom: Random = Random.Default,
 ) : MovieRepository {
     @Volatile private var customApiLines: List<ApiLine> = emptyList()
     @Volatile private var defaultApiLines: List<ApiLine> = builtInApiLines
     private val categoriesCache = TimedLruCache<List<Category>>(maxEntries = 24)
     private val moviesCache = TimedLruCache<PagedMovies>(maxEntries = 80)
-    private val detailsCache = TimedLruCache<Movie?>(maxEntries = 60)
+    private val detailsCache = TimedLruCache<Movie>(maxEntries = 60)
     private val sourceHealth = SourceHealthTracker(nowMs)
 
     override val apiLines: List<ApiLine>
@@ -109,15 +121,29 @@ class DefaultMovieRepository(
             .distinctBy { it.id }
     }
 
-    override suspend fun getCategories(apiLineId: String): List<Category> = withContext(Dispatchers.IO) {
-        val line = requireLine(apiLineId)
+    override suspend fun getCategories(apiLineId: String): List<Category> =
+        loadCategories(requireLine(apiLineId), forceRefresh = false)
+
+    override suspend fun refreshHomeCategories(apiLineId: String): List<Category> =
+        loadCategories(requireLine(apiLineId), forceRefresh = true)
+
+    private suspend fun loadCategories(line: ApiLine, forceRefresh: Boolean): List<Category> = withContext(Dispatchers.IO) {
         val key = "categories:${line.cacheIdentity}"
-        categoriesCache.get(key, nowMs())?.let { return@withContext it }
+        val now = nowMs()
+        val previous = categoriesCache.get(key, now) ?: homePageCache?.categories(key, now)
+        if (!forceRefresh && previous != null) return@withContext previous
         val categories = withFallback(line) { api ->
             api.getVod(action = "list").categories.mapNotNull { it.toDomainOrNull() }
         }
-        categoriesCache.put(key, categories, nowMs() + MOVIES_CACHE_TTL_MS)
-        categories
+        val savedAt = nowMs()
+        if (categories.isNotEmpty()) {
+            val expiresAt = cacheExpiry(savedAt)
+            categoriesCache.put(key, categories, savedAt, expiresAt)
+            homePageCache?.storeCategories(key, categories, savedAt, expiresAt)
+        } else if (previous.isNullOrEmpty()) {
+            categoriesCache.put(key, categories, savedAt, savedAt + EMPTY_CACHE_TTL_MS)
+        }
+        categories.ifEmpty { previous.orEmpty() }
     }
 
     override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?): PagedMovies = withContext(Dispatchers.IO) {
@@ -125,13 +151,52 @@ class DefaultMovieRepository(
         loadMovies(line = line, page = page, typeId = typeId, keyword = keyword)
     }
 
-    override suspend fun getHomeCatalogMovies(apiLineId: String, page: Int): PagedMovies = withContext(Dispatchers.IO) {
-        loadMovies(
-            line = requireLine(apiLineId),
-            page = page,
-            typeId = homeCatalogTypeId(apiLineId),
-            allowCachedEmpty = page > 1,
-        )
+    override suspend fun getHomeCatalogMovies(apiLineId: String, page: Int): PagedMovies =
+        loadHomeCatalogMovies(requireLine(apiLineId), page, forceRefresh = false)
+
+    override suspend fun refreshHomeCatalog(apiLineId: String): PagedMovies =
+        loadHomeCatalogMovies(requireLine(apiLineId), page = 1, forceRefresh = true)
+
+    override suspend fun getCachedHomePage(apiLineId: String, previewTypeIds: List<Int>?): PagedMovies? =
+        withContext(Dispatchers.IO) {
+            val line = apiLines.firstOrNull { it.id == apiLineId } ?: return@withContext null
+            val cache = homePageCache ?: return@withContext null
+            val now = nowMs()
+            val page = cache.page(line.homePageKey(previewTypeIds), now) ?: return@withContext null
+            if (page.categories.isNotEmpty()) page
+            else page.copy(categories = cache.categories("categories:${line.cacheIdentity}", now).orEmpty())
+        }
+
+    override suspend fun getHomePreview(apiLineId: String, typeIds: List<Int>, forceRefresh: Boolean): PagedMovies =
+        withContext(Dispatchers.IO) {
+            val line = requireLine(apiLineId)
+            val key = line.homePageKey(typeIds)
+            if (!forceRefresh) moviesCache.get(key, nowMs())?.let { return@withContext it }
+            val result = loadMoviesByTypeIds(
+                line, page = 1, typeIds = typeIds, filters = HomeCatalogFilters(), bypassCache = true,
+            )
+            if (result.movies.isNotEmpty()) {
+                val savedAt = nowMs()
+                val expiresAt = cacheExpiry(savedAt)
+                moviesCache.put(key, result, savedAt, expiresAt)
+                homePageCache?.storePage(key, result.copy(movies = result.movies.take(5)), savedAt, expiresAt)
+            }
+            result
+        }
+
+    private suspend fun loadHomeCatalogMovies(line: ApiLine, page: Int, forceRefresh: Boolean): PagedMovies =
+        withContext(Dispatchers.IO) {
+            loadMovies(
+                line = line,
+                page = page,
+                typeId = homeCatalogTypeId(line.id),
+                bypassCache = forceRefresh,
+                homePageKey = line.homePageKey().takeIf { page == 1 },
+            )
+        }
+
+    private fun cacheExpiry(savedAtMs: Long): Long {
+        return savedAtMs + MOVIE_CACHE_TTL_MS + cacheRandom.nextInt(3, 31) * 60_000L
     }
 
     override suspend fun probeHomeCatalog(apiLineId: String): PagedMovies = withContext(Dispatchers.IO) {
@@ -149,7 +214,16 @@ class DefaultMovieRepository(
         typeIds: List<Int>,
         filters: HomeCatalogFilters,
     ): PagedMovies = withContext(Dispatchers.IO) {
-        val line = requireLine(apiLineId)
+        loadMoviesByTypeIds(requireLine(apiLineId), page, typeIds, filters)
+    }
+
+    private suspend fun loadMoviesByTypeIds(
+        line: ApiLine,
+        page: Int,
+        typeIds: List<Int>,
+        filters: HomeCatalogFilters,
+        bypassCache: Boolean = false,
+    ): PagedMovies {
         val distinctTypeIds = typeIds
             .filter { it > 0 }
             .distinct()
@@ -158,7 +232,7 @@ class DefaultMovieRepository(
             check(line.homeFilterSupport().accepts(filters)) { "当前视频源不支持所选筛选条件" }
         }
         if (distinctTypeIds.size <= 1) {
-            return@withContext loadMovies(line, page, distinctTypeIds.singleOrNull(), filters = filters)
+            return loadMovies(line, page, distinctTypeIds.singleOrNull(), bypassCache = bypassCache, filters = filters)
         }
 
         val requestedPage = page.coerceAtLeast(1)
@@ -168,7 +242,7 @@ class DefaultMovieRepository(
                 async {
                     try {
                         permits.withPermit {
-                            Result.success(loadMovies(line, requestedPage, typeId, filters = filters))
+                            Result.success(loadMovies(line, requestedPage, typeId, bypassCache = bypassCache, filters = filters))
                         }
                     } catch (error: CancellationException) {
                         throw error
@@ -189,7 +263,7 @@ class DefaultMovieRepository(
             .flatMap { it.movies }
             .distinctBy { "${it.apiLineId}-${it.id}" }
 
-        PagedMovies(
+        return PagedMovies(
             page = requestedPage,
             pageCount = pages.maxOfOrNull { it.pageCount }?.coerceAtLeast(1) ?: 1,
             total = pages.sumOf { it.total },
@@ -286,7 +360,10 @@ class DefaultMovieRepository(
                     val result = try {
                         semaphore.withPermit {
                             withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                                loadMovies(line = line, page = requestedPage, keyword = keyword).movies
+                                loadMovies(
+                                    line = line, page = requestedPage, keyword = keyword,
+                                    bypassCache = retryUnavailableSources,
+                                ).movies
                             } ?: run {
                                 completedNormally = false
                                 sourceHealth.recordFailure(line.id)
@@ -323,10 +400,15 @@ class DefaultMovieRepository(
     }
 
     override fun getDetailProgressively(apiLineId: String, id: Int): Flow<MovieDetailUpdate> = channelFlow {
-        val primary = withContext(Dispatchers.IO) {
-            loadPrimaryDetail(apiLineId = apiLineId, id = id)
-        } ?: return@channelFlow
+        val cached = detailsCache.entry("detail:${requireLine(apiLineId).cacheIdentity}:$id", nowMs())
+        val preview = cached?.takeIf { nowMs() - it.savedAtMs >= PLAYBACK_ADDRESS_REFRESH_MS }?.value
         val lines = prioritizedLines(apiLineId)
+        if (preview != null) {
+            send(MovieDetailUpdate(preview.copy(playSources = emptyList()), 0, lines.size, cachedPreview = true))
+        }
+        val primary = withContext(Dispatchers.IO) {
+            loadPrimaryDetail(apiLineId = apiLineId, id = id, bypassCache = preview != null)
+        } ?: return@channelFlow
         val primarySource = primary.toLinePlaySource()
         val sourceMutex = Mutex()
         val matchedSources = mutableMapOf<String, PlaySource>()
@@ -483,16 +565,22 @@ class DefaultMovieRepository(
         page: Int,
         typeId: Int? = null,
         keyword: String? = null,
-        allowCachedEmpty: Boolean = true,
         bypassCache: Boolean = false,
         filters: HomeCatalogFilters = HomeCatalogFilters(),
+        homePageKey: String? = null,
     ): PagedMovies {
         val normalizedKeyword = keyword?.trim().orEmpty()
         val key = "movies:${line.cacheIdentity}:${page.coerceAtLeast(1)}:${typeId ?: "all"}:$normalizedKeyword:$filters"
         if (!bypassCache) {
-            moviesCache.get(key, nowMs())
-                ?.takeIf { allowCachedEmpty || it.movies.isNotEmpty() }
-                ?.let { return it }
+            val now = nowMs()
+            moviesCache.entry(key, now)?.takeIf {
+                homePageKey == null || it.value.movies.isNotEmpty()
+            }?.let { cached ->
+                if (homePageKey != null && homePageCache?.page(homePageKey, now) == null) {
+                    homePageCache?.storePage(homePageKey, cached.value, now, cached.expiresAtMs)
+                }
+                return cached.value
+            }
         }
         val result = withFallback(line) { api ->
             val response = api.getVod(
@@ -513,7 +601,21 @@ class DefaultMovieRepository(
             }
             response.toPagedMovies(line)
         }
-        moviesCache.put(key, result, nowMs() + MOVIES_CACHE_TTL_MS)
+        val savedAt = nowMs()
+        if (result.movies.isNotEmpty()) {
+            val expiresAt = cacheExpiry(savedAt)
+            moviesCache.put(key, result, savedAt, expiresAt)
+            if (homePageKey != null) {
+                homePageCache?.storePage(homePageKey, result, savedAt, expiresAt)
+                if (result.categories.isNotEmpty()) {
+                    val categoryKey = "categories:${line.cacheIdentity}"
+                    categoriesCache.put(categoryKey, result.categories, savedAt, expiresAt)
+                    homePageCache?.storeCategories(categoryKey, result.categories, savedAt, expiresAt)
+                }
+            }
+        } else {
+            moviesCache.put(key, result, savedAt, savedAt + EMPTY_CACHE_TTL_MS)
+        }
         return result
     }
 
@@ -527,7 +629,10 @@ class DefaultMovieRepository(
                 .firstOrNull()
                 ?.toDomainOrNull(line)
         }
-        detailsCache.put(key, detail, nowMs() + DETAIL_CACHE_TTL_MS)
+        if (detail != null) {
+            val savedAt = nowMs()
+            detailsCache.put(key, detail, savedAt, cacheExpiry(savedAt))
+        }
         return detail
     }
 
@@ -557,13 +662,18 @@ class DefaultMovieRepository(
         const val MAX_PARALLEL_SOURCE_REQUESTS = 3
         const val SEARCH_TIMEOUT_MS = 3_000L
         const val DETAIL_SOURCE_TIMEOUT_MS = 4_000L
-        const val MOVIES_CACHE_TTL_MS = 5 * 60_000L
-        const val DETAIL_CACHE_TTL_MS = 30 * 60_000L
+        const val MOVIE_CACHE_TTL_MS = 20 * 60 * 60_000L
+        const val EMPTY_CACHE_TTL_MS = 5 * 60_000L
+        const val PLAYBACK_ADDRESS_REFRESH_MS = 30 * 60_000L
     }
 }
 
 private val ApiLine.cacheIdentity: String
     get() = "$id:${baseUrls.joinToString(",")}"
+
+private fun ApiLine.homePageKey(previewTypeIds: List<Int>? = null): String =
+    if (previewTypeIds == null) "home:$cacheIdentity"
+    else "home-preview:$cacheIdentity:${previewTypeIds.distinct().joinToString(",")}"
 
 private fun Movie.isResumeMovie(movieName: String, expectedYear: String?): Boolean {
     val wanted = normalizeResumeTitle(movieName)
@@ -598,22 +708,25 @@ private class TimedLruCache<T>(
         }
     }
 
+    fun get(key: String, nowMs: Long): T? = entry(key, nowMs)?.value
+
     @Synchronized
-    fun get(key: String, nowMs: Long): T? {
+    fun entry(key: String, nowMs: Long): TimedCacheEntry<T>? {
         val entry = entries[key] ?: return null
-        if (entry.expiresAtMs > nowMs) return entry.value
+        if (entry.expiresAtMs > nowMs) return entry
         entries.remove(key)
         return null
     }
 
     @Synchronized
-    fun put(key: String, value: T, expiresAtMs: Long) {
-        entries[key] = TimedCacheEntry(value = value, expiresAtMs = expiresAtMs)
+    fun put(key: String, value: T, savedAtMs: Long, expiresAtMs: Long) {
+        entries[key] = TimedCacheEntry(value = value, savedAtMs = savedAtMs, expiresAtMs = expiresAtMs)
     }
 }
 
 private data class TimedCacheEntry<T>(
     val value: T,
+    val savedAtMs: Long,
     val expiresAtMs: Long,
 )
 

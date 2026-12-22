@@ -14,12 +14,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal suspend fun MovieRepository.loadAvailableHomeCatalog(
     startApiLineId: String,
     sourceTimeoutMs: Long = HOME_SOURCE_TIMEOUT_MS,
+    forceRefresh: Boolean = false,
 ): PagedMovies? {
     val lines = apiLines.distinctBy { it.id }
     val startIndex = lines.indexOfFirst { it.id == startApiLineId }.coerceAtLeast(0)
     for (line in lines.drop(startIndex) + lines.take(startIndex)) {
         val result = tryHomeSource(sourceTimeoutMs) {
-            getHomeCatalogMovies(line.id, page = 1)
+            if (forceRefresh) refreshHomeCatalog(line.id) else getHomeCatalogMovies(line.id, page = 1)
         }
         if (result != null && result.movies.isNotEmpty()) return result
     }
@@ -29,8 +30,10 @@ internal suspend fun MovieRepository.loadAvailableHomeCatalog(
 // Category 13 is specific to Liangzi. Other sources browse their own recent updates.
 internal fun homeCatalogTypeId(apiLineId: String): Int? = if (apiLineId == "liangzi") 13 else null
 
-internal suspend fun MovieRepository.getHomeCategoriesOrNull(apiLineId: String): List<Category>? {
-    return tryHomeSource(HOME_SOURCE_TIMEOUT_MS) { getCategories(apiLineId) }
+internal suspend fun MovieRepository.getHomeCategoriesOrNull(apiLineId: String, forceRefresh: Boolean = false): List<Category>? {
+    return tryHomeSource(HOME_SOURCE_TIMEOUT_MS) {
+        if (forceRefresh) refreshHomeCategories(apiLineId) else getCategories(apiLineId)
+    }
 }
 
 private suspend fun <T> tryHomeSource(timeoutMs: Long, request: suspend () -> T): T? {

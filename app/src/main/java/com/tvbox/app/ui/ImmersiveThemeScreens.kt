@@ -86,6 +86,8 @@ internal fun ImmersiveHero(
     height: Dp,
     focusModifier: (Int) -> Modifier,
     onSelected: (Int) -> Unit,
+    onCardRowFocus: (Boolean) -> Unit,
+    onDetailsFocus: (Boolean) -> Unit,
     onOpen: (Int) -> Unit,
     loading: Boolean,
     error: String?,
@@ -141,6 +143,7 @@ internal fun ImmersiveHero(
                     selected = true,
                     modifier = Modifier
                         .padding(top = 12.dp)
+                        .onFocusChanged { onDetailsFocus(it.hasFocus) }
                         .onPreviewKeyEvent { event ->
                             if (
                                 event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP &&
@@ -159,6 +162,7 @@ internal fun ImmersiveHero(
                         .width(stripWidth)
                         .padding(top = 16.dp)
                         .horizontalScroll(rememberScrollState())
+                        .onFocusChanged { onCardRowFocus(it.hasFocus) }
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

@@ -67,6 +67,7 @@ private fun ImmersiveDetailContent(state: TvBoxUiState, actions: TvBoxViewModel,
                 (it.playedApiLineId == movie.apiLineId && it.playedMovieId == movie.id)
         }.continueWatching(limit = 1).firstOrNull()
     }
+    val resumeEpisode = resume?.episodeTitle?.trim()?.takeIf { it.startsWith("第") && it.length <= 12 }
     val detailsAvailable = listOf(movie.description, movie.actor, movie.director, movie.area, movie.language)
         .any(String::isNotBlank)
     var expanded by remember(movie.apiLineId, movie.id) { mutableStateOf(false) }
@@ -139,13 +140,13 @@ private fun ImmersiveDetailContent(state: TvBoxUiState, actions: TvBoxViewModel,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SettingsActionButton(
-                            text = "立即播放",
-                            enabled = source?.episodes?.isNotEmpty() == true,
+                            text = if (resume == null) "立即播放" else resumeEpisode?.let { "继续$it" } ?: "继续观看",
+                            enabled = resume != null || source?.episodes?.isNotEmpty() == true,
                             selected = true,
-                            onClick = { actions.openPlayer(state.selectedSourceIndex, state.selectedEpisodeIndex) },
-                        )
-                        if (resume != null) SettingsActionButton(
-                            "继续观看", { actions.resumeHistory(resume, state.detailReturnScreen) },
+                            onClick = {
+                                if (resume == null) actions.openPlayer(state.selectedSourceIndex, state.selectedEpisodeIndex)
+                                else actions.resumeHistory(resume, state.detailReturnScreen)
+                            },
                         )
                         if (detailsAvailable) SettingsActionButton(
                             "展开全文", { expanded = true }, modifier = Modifier.focusRequester(expandFocus),

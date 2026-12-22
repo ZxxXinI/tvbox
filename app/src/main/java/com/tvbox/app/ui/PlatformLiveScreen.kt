@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -102,13 +101,15 @@ internal fun PlatformLiveRoomsPanel(
     favoritesMode: Boolean,
     modifier: Modifier = Modifier,
     restoreRoomFocus: Boolean,
+    header: @Composable () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
     val selectedRoomFocusRequester = remember { FocusRequester() }
     val loadMoreTargetFocusRequester = remember { FocusRequester() }
     val loadMoreCardFocusRequester = remember { FocusRequester() }
     val query = state.platformLiveRoomQuery
-    var pendingLoadMoreFocusIndex by remember(state.platformLiveSelectedSite?.id, state.platformLiveSelectedCategory?.id, query) {
+    val scope = Triple(favoritesMode, state.platformLiveSelectedSite?.id, state.platformLiveSelectedCategory?.id)
+    var pendingLoadMoreFocusIndex by remember(scope, query) {
         mutableStateOf<Int?>(null)
     }
     val searching = !favoritesMode && query.isNotBlank()
@@ -125,23 +126,26 @@ internal fun PlatformLiveRoomsPanel(
     val selectedRoomIndex = rooms.indexOfFirst { it.id == selectedRoomId }.coerceAtLeast(0)
     val loading = !favoritesMode && state.platformLiveLoading
     val error = if (favoritesMode) null else state.platformLiveError
-    val roomGridReady = rooms.isNotEmpty() && !loading && error == null
+    val showRooms = favoritesMode || state.platformLiveDestination == PlatformLiveDestination.Rooms
+    val roomGridReady = showRooms && rooms.isNotEmpty() && !loading && error == null
     val cinema = state.appSettings.theme == TvTheme.Cinema
     var restoredFocus by remember { mutableStateOf(false) }
-    var displayedQuery by remember { mutableStateOf(query) }
-    LaunchedEffect(query) {
-        if (query != displayedQuery) {
+    val location = scope to query
+    var displayedLocation by remember { mutableStateOf(location) }
+    LaunchedEffect(location) {
+        if (displayedLocation != location) {
             restoredFocus = true
-            displayedQuery = query
-            if (error == null && !loading) gridState.scrollToItem(0)
+            displayedLocation = location
+            gridState.scrollToItem(0)
         }
     }
     LaunchedEffect(loadMoreRoomFocusIndex, hasMore, state.platformLiveLoadingMore, pendingLoadMoreFocusIndex) {
         if (pendingLoadMoreFocusIndex == null || state.platformLiveLoadingMore) return@LaunchedEffect
         val target = loadMoreRoomFocusIndex
         if (target != null) {
-            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
-                gridState.scrollToItem(target)
+            val gridIndex = target + 1
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == gridIndex }) {
+                gridState.scrollToItem(gridIndex)
             }
             loadMoreTargetFocusRequester.requestPlayerControlFocus()
         } else if (hasMore) {
@@ -152,39 +156,61 @@ internal fun PlatformLiveRoomsPanel(
     LaunchedEffect(roomGridReady) {
         if (!roomGridReady || restoredFocus || !restoreRoomFocus) return@LaunchedEffect
         restoredFocus = true
-        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == selectedRoomIndex }) {
-            gridState.scrollToItem(selectedRoomIndex)
+        val gridIndex = selectedRoomIndex + 1
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == gridIndex }) {
+            gridState.scrollToItem(gridIndex)
         }
         selectedRoomFocusRequester.requestPlayerControlFocus()
     }
 
-    val emptyMessage = if (favoritesMode) "还没有收藏的直播房间" else "这个分类暂时没有正在直播的房间"
-    Column(modifier) {
-        state.platformLiveFavoriteError?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
+    BoxWithConstraints(modifier) {
+        val columns = when {
+            !cinema && maxWidth >= 780.dp -> 4
+            maxWidth >= if (cinema) 620.dp else 540.dp -> 3
+            else -> 2
         }
-        when {
-            loading -> LoadingState("正在加载直播间", Modifier.weight(1f))
-            error != null -> ErrorState(error, actions::refreshPlatformLive, Modifier.weight(1f))
-            state.platformLiveRooms.isEmpty() && !hasMore -> {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(emptyMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val statusModifier = Modifier.fillMaxWidth().height((maxHeight * 0.45f).coerceAtLeast(120.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = gridState,
+            contentPadding = PaddingValues(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "live-header", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    header()
+                    state.platformLiveFavoriteError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
             }
-            else -> BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val columns = when {
-                    !cinema && maxWidth >= 780.dp -> 4
-                    maxWidth >= if (cinema) 620.dp else 540.dp -> 3
-                    else -> 2
+            when {
+                loading || error != null || !showRooms || (state.platformLiveRooms.isEmpty() && !hasMore) -> {
+                    item(key = "live-status", span = { GridItemSpan(maxLineSpan) }) {
+                        when {
+                            loading -> {
+                                val text = when {
+                                    state.platformLiveSelectedSite == null -> "正在加载直播平台"
+                                    showRooms -> "正在加载直播间"
+                                    else -> "正在加载直播分类"
+                                }
+                                LoadingState(text, statusModifier)
+                            }
+                            error != null -> ErrorState(error, actions::refreshPlatformLive, statusModifier)
+                            else -> Box(statusModifier, contentAlignment = Alignment.Center) {
+                                val text = when {
+                                    !showRooms -> "选择直播分类"
+                                    favoritesMode -> "还没有收藏的直播房间"
+                                    else -> "这个分类暂时没有正在直播的房间"
+                                }
+                                Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    state = gridState,
-                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+                else -> {
                     itemsIndexed(rooms, key = { _, room -> room.id }) { index, room ->
                         PlatformLiveRoomCard(
                             room = room,
