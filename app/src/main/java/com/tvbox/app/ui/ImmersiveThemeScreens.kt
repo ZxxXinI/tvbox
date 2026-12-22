@@ -612,4 +612,3 @@ private fun immersiveImageModel(imageUrl: String, useDoubanHeaders: Boolean): An
     if (imageUrl.isBlank()) return null
     return if (useDoubanHeaders) rememberDoubanPosterRequest(imageUrl) else imageUrl
 }
-

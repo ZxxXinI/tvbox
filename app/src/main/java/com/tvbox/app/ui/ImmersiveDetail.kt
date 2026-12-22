@@ -170,4 +170,3 @@ private fun ImmersiveDetailContent(state: TvBoxUiState, actions: TvBoxViewModel,
         }
     }
 }
-
