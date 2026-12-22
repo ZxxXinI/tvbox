@@ -3,109 +3,134 @@
 from __future__ import annotations
 
 import concurrent.futures
+import ipaddress
 import re
 import socket
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Iterable, Sequence, TypeVar
+from typing import Iterable, Sequence
 from urllib.parse import urlparse
 
-_CandidateT = TypeVar("_CandidateT")
-
-_PCDN_HOST_MARKERS = (
-    "mcdn",
-    "mountaintoys.cn",
-    "szbdyd.com",
-    "pcdn",
-    "bcache",
-)
-_SKIP_PROBE_HOSTS = ("example.com", "localhost", "127.0.0.1", "0.0.0.0")
+_PCDN_HOST_MARKERS = ("mcdn", "mountaintoys.cn", "szbdyd.com", "pcdn", "bcache")
 _SPEED_CACHE_TTL_SECONDS = 300.0
+_FAILED_PROBE_TTL_SECONDS = 20.0
+_RTT_CACHE_LIMIT = 512
+_PROBE_WORKERS = 6
 _CACHE_LOCK = threading.Lock()
-_TCP_RTT_CACHE: dict[tuple[str, int], tuple[float, float]] = {}
+_TCP_RTT_CACHE: OrderedDict[tuple[str, int], tuple[float, float]] = OrderedDict()
+_PENDING_PROBES: dict[tuple[str, int], concurrent.futures.Future[float]] = {}
+_PROBE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=_PROBE_WORKERS)
 
 
 def is_pcdn_url(url: str) -> bool:
-    """识别常见限速 PCDN / 边缘节点域名，优先使用官方 CDN 镜像。"""
-    host = (urlparse(url).hostname or "").lower()
-    if not host:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
         return False
     return any(marker in host for marker in _PCDN_HOST_MARKERS)
 
 
-def _should_skip_probe(host: str) -> bool:
-    lower = host.lower()
-    return not lower or lower in _SKIP_PROBE_HOSTS or lower.endswith((".example", ".invalid", ".test", ".local"))
-
-
-def _probe_tcp_rtt_ms(url: str, timeout: float) -> float:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if _should_skip_probe(host):
-        return float("inf")
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    key = (host, port)
-    now = time.monotonic()
-    with _CACHE_LOCK:
-        cached = _TCP_RTT_CACHE.get(key)
-        if cached and cached[0] > now:
-            return cached[1]
-    rtt_ms = float("inf")
-    start = time.monotonic()
-    sock: socket.socket | None = None
+def _probe_endpoint(url: str) -> tuple[str, int] | None:
     try:
-        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
-        if infos:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(timeout)
-            sock.connect(infos[0][4])
-            rtt_ms = (time.monotonic() - start) * 1000.0
-    except Exception:
-        rtt_ms = float("inf")
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except Exception:
-                pass
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or not host:
+            return None
+        if host == "localhost" or host.endswith((".localhost", ".example", ".invalid", ".test", ".local")):
+            return None
+        return host, parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
+def _probe_tcp_rtt_ms(endpoint: tuple[str, int], deadline: float) -> float:
+    host, port = endpoint
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return float("inf")
+    for family, kind, proto, _, address in addresses:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if not ipaddress.ip_address(address[0]).is_global:
+            continue
+        try:
+            with socket.socket(family, kind, proto) as sock:
+                sock.settimeout(min(remaining, 0.25))
+                started = time.monotonic()
+                sock.connect(address)
+                return (time.monotonic() - started) * 1_000
+        except OSError:
+            continue
+    return float("inf")
+
+
+def _cached_probe(endpoint: tuple[str, int], deadline: float) -> float | concurrent.futures.Future[float] | None:
     with _CACHE_LOCK:
-        _TCP_RTT_CACHE[key] = (time.monotonic() + _SPEED_CACHE_TTL_SECONDS, rtt_ms)
-    return rtt_ms
+        cached = _TCP_RTT_CACHE.get(endpoint)
+        if cached is not None and cached[0] > time.monotonic():
+            _TCP_RTT_CACHE.move_to_end(endpoint)
+            return cached[1]
+        pending = _PENDING_PROBES.get(endpoint)
+        if pending is not None:
+            return pending
+        if len(_PENDING_PROBES) >= _PROBE_WORKERS:
+            return None
+        pending = _PROBE_POOL.submit(_probe_tcp_rtt_ms, endpoint, deadline)
+        _PENDING_PROBES[endpoint] = pending
+
+    def complete(future: concurrent.futures.Future[float]) -> None:
+        try:
+            rtt = future.result()
+        except Exception:
+            rtt = float("inf")
+        ttl = _FAILED_PROBE_TTL_SECONDS if rtt == float("inf") else _SPEED_CACHE_TTL_SECONDS
+        with _CACHE_LOCK:
+            _PENDING_PROBES.pop(endpoint, None)
+            _TCP_RTT_CACHE[endpoint] = (time.monotonic() + ttl, rtt)
+            _TCP_RTT_CACHE.move_to_end(endpoint)
+            if len(_TCP_RTT_CACHE) > _RTT_CACHE_LIMIT:
+                _TCP_RTT_CACHE.popitem(last=False)
+
+    pending.add_done_callback(complete)
+    return pending
 
 
 def rank_live_candidates_by_speed(
-    candidates: Sequence[_CandidateT],
+    candidates: Sequence[LiveStreamCandidate],
     timeout: float = 0.8,
-) -> tuple[_CandidateT, ...]:
-    """对直播流候选节点按速度优先排序：官方 CDN 优先于 PCDN，同级按 IPv4 TCP 建连延迟升序（不消耗一次性流 token）。"""
+) -> tuple[LiveStreamCandidate, ...]:
+    """Use server TCP reachability as a hint while retaining every candidate."""
     items = tuple(candidates)
     if len(items) <= 1:
         return items
 
-    unique_urls = list(dict.fromkeys(getattr(c, "url", "") for c in items if getattr(c, "url", "")))
-    rtts: dict[str, float] = {}
-    if unique_urls:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(unique_urls))) as pool:
-            future_map = {pool.submit(_probe_tcp_rtt_ms, u, timeout): u for u in unique_urls}
-            for future, u in future_map.items():
+    deadline = time.monotonic() + timeout
+    endpoints = {item.url: _probe_endpoint(item.url) for item in items}
+    probes = {
+        endpoint: _cached_probe(endpoint, deadline)
+        for endpoint in dict.fromkeys(endpoints.values()) if endpoint is not None
+    }
+    futures = [probe for probe in probes.values() if isinstance(probe, concurrent.futures.Future)]
+    concurrent.futures.wait(futures, timeout=max(0, deadline - time.monotonic()))
+
+    def sort_key(item: LiveStreamCandidate) -> tuple[int, bool, float]:
+        probe = probes.get(endpoints[item.url])
+        if isinstance(probe, concurrent.futures.Future):
+            if probe.done():
                 try:
-                    rtts[u] = future.result()
+                    probe = probe.result()
                 except Exception:
-                    rtts[u] = float("inf")
+                    probe = float("inf")
+            else:
+                probe = None
+        reachability = 1 if probe is None else 2 if probe == float("inf") else 0
+        return reachability, is_pcdn_url(item.url), probe or 0.0
 
-    return tuple(
-        c
-        for _, c in sorted(
-            enumerate(items),
-            key=lambda pair: (
-                1 if is_pcdn_url(getattr(pair[1], "url", "")) else 0,
-                rtts.get(getattr(pair[1], "url", ""), float("inf")),
-                pair[0],
-            ),
-        )
-    )
-
+    return tuple(sorted(items, key=sort_key))
 
 class PlatformResolverError(RuntimeError):
     """平台接口、风控或直播状态异常。"""
