@@ -15,10 +15,16 @@ from server import LiveService, StreamCache
 
 
 class BilibiliResolverTest(unittest.TestCase):
-    def test_returned_qn_reads_current_qn(self):
-        play_url = {"stream": [{"format": [{"codec": [{"current_qn": 250, "accept_qn": [10000, 400, 250]}]}]}]}
-        self.assertEqual(BilibiliResolver._returned_qn(play_url), 250)
-        self.assertEqual(BilibiliResolver._returned_qn({}), 0)
+    def test_returned_qn_matches_every_playable_candidate(self):
+        play_url = {"stream": [{"format": [{"codec": [
+            {"current_qn": 10000, "base_url": "/missing.flv", "url_info": []},
+            {"current_qn": 250, "base_url": "/lower.flv", "url_info": [{"host": "https://a.example"}]},
+            {"current_qn": 400, "base_url": "/best.flv", "url_info": [{"host": "https://b.example"}]},
+        ]}]}]}
+        candidates, qn = BilibiliResolver._extract_quality_candidates(play_url)
+        self.assertEqual(qn, 400)
+        self.assertEqual([candidate.url for candidate in candidates], ["https://b.example/best.flv"])
+        self.assertEqual(BilibiliResolver._extract_quality_candidates({}), ((), 0))
 
     def test_category_id_keeps_parent_area(self):
         resolver = BilibiliResolver()
@@ -116,6 +122,15 @@ class DouyinResolverTest(unittest.TestCase):
         ])
         _, name = DouyinResolver()._extract_play_candidates(room)
         self.assertEqual(name, "超清")
+
+    def test_missing_metadata_uses_declared_tier_order(self):
+        room = self._room_with_tiers([
+            ("原画", 5, "origin", "https://a.example/original.flv", None, None),
+            ("标清", 1, "ld", "https://a.example/lower.flv", "540x960", 1000000),
+        ])
+        candidates, name = DouyinResolver()._extract_play_candidates(room)
+        self.assertEqual(name, "原画")
+        self.assertEqual(candidates[0].url, "https://a.example/original.flv")
 
     def test_escaped_category_data(self):
         html = r'''<html>\"categoryData\":[{\"partition\":{\"id_str\":\"1\",\"type\":\"1\",\"title\":\"游戏\"},\"sub_partition\":[{\"partition\":{\"id_str\":\"2\",\"type\":\"1\",\"title\":\"网游\"}}]}]</html>'''
