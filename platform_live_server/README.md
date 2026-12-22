@@ -1,15 +1,15 @@
-﻿# TVBox 多平台直播解析服务
+# TVBox 多平台直播解析服务
 
 本服务运行在局域网电脑上，统一为 TVBox 提供斗鱼、虎牙、哔哩哔哩、抖音和快手的分类浏览、房间列表、签名解析与短时播放地址缓存。TVBox 仍直接请求平台 CDN 视频流，电脑服务不转发视频。
 
-完整服务器部署说明见 [DEPLOYMENT.md](DEPLOYMENT.md)。如果服务器主机没有 Python，使用文档中的 Docker 方案；当前版本不能直接执行 `node server.py`，因为 Node.js 只负责抖音 `a_bogus` 签名，HTTP 服务和五个平台适配器仍由 Python 运行。
+完整服务器部署说明见 [DEPLOYMENT.md](DEPLOYMENT.md)。如果服务器主机没有 Python，使用文档中的 Docker 方案；当前版本不能直接执行 `node server.py`，因为 Node.js 只负责斗鱼动态签名，HTTP 服务和五个平台适配器仍由 Python 运行。抖音 `a_bogus` 签名已由同目录的纯 Python 模块 `douyin_sign.py` 计算。
 
 平台直播浏览流程统一为“平台 → 一级分类 → 二级分类 → 直播间 → 播放器”。不同平台的签名、Cookie、反盗链和画质选择均封装在服务端适配器中，Android 不需要增加平台专用 UI。
 
 ## 运行要求
 
 - Python 3.11 或更高版本
-- Node.js LTS（斗鱼动态签名与抖音 `a_bogus` 签名由 Node 执行）
+- Node.js LTS（斗鱼动态签名仍由 Node 执行；抖音 `a_bogus` 已不依赖 Node）
 - 已安装 `requirements.txt` 中的 Python 依赖（当前仅 `requests`）
 
 主机没有 Python 时不需要在主机安装 Python，可使用 Node.js LTS 基础镜像，在 Docker 容器内部运行 Python 虚拟环境。服务器主机只需安装 Docker。

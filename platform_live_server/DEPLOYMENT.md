@@ -1,6 +1,6 @@
-﻿# TVBox 多平台直播解析服务部署说明
+# TVBox 多平台直播解析服务部署说明
 
-直播服务默认优先尝试 IPv4，连接失败后仍可尝试 IPv6。设置 `TVBOX_ALLOW_IPV6=1` 可使用系统的默认地址顺序。服务端按平台缓存有效分类 10 分钟，空响应会在下次访问时重新请求。
+直播服务默认优先尝试 IPv4，连接失败后仍可尝试 IPv6。设置 `TVBOX_ALLOW_IPV6=1` 可使用系统的默认地址顺序。服务端按平台缓存有效分类 10 分钟，空响应会在下次访问时重新请求。抖音 `a_bogus` 签名由同目录的纯 Python 模块 `douyin_sign.py` 计算；Node.js 仍用于斗鱼的动态签名。
 
 本文用于把 `platform_live_server` 部署到真正的 Linux 服务器或 Windows 服务器。部署完成后，TVBox 只通过 HTTP API 获取分类、直播间和临时播放地址；视频流仍由 TVBox 直接连接各平台 CDN，服务器不会转发视频流。
 
@@ -10,7 +10,7 @@
 
 - `server.py` 是 Python HTTP 服务。
 - `bilibili_resolver.py`、`huya_resolver.py`、`douyin_resolver.py`、`kuaishou_resolver.py` 和 `douyu_resolver.py` 都由 Python 加载。
-- Node.js 只负责执行 `douyin_sign.js`，不能替代整个服务端。
+- Node.js 只负责执行斗鱼的动态签名，不能替代整个服务端；抖音签名不再依赖 Node.js。
 
 因此，下面这些命令是错误的，服务器 AI 不要执行：
 
@@ -34,7 +34,7 @@ platform_live_server/
 ├─ huya_resolver.py
 ├─ bilibili_resolver.py
 ├─ douyin_resolver.py
-├─ douyin_sign.js
+├─ douyin_sign.py
 ├─ kuaishou_resolver.py
 ├─ catalog.json
 ├─ requirements.txt
@@ -47,7 +47,7 @@ platform_live_server/
 - `network.py`：服务端连接的地址顺序和回退策略。
 - `*_resolver.py`：斗鱼、虎牙、哔哩哔哩、抖音、快手适配器。
 - `platform_common.py`：统一分类、房间、画质和播放线路模型。
-- `douyin_sign.js`：抖音 `a_bogus` 签名助手。
+- `douyin_sign.py`：抖音 `a_bogus` 签名的纯 Python 实现。
 - `catalog.json`：兼容旧版斗鱼频道目录接口，不能删除。
 - `requirements.txt`：Python 依赖。
 
@@ -58,7 +58,7 @@ platform_live_server/
 推荐使用 Linux（Ubuntu 22.04/24.04、Debian 12 等）：
 
 - Python 3.11 或更高版本。
-- Node.js LTS，抖音签名助手需要 Node.js。
+- Node.js LTS，斗鱼动态签名需要 Node.js（抖音签名已不依赖 Node.js）。
 - 能够访问斗鱼、虎牙、哔哩哔哩、抖音、快手的 HTTPS 接口。
 - 至少开放一个 TCP 端口，默认是 `8868`。
 - 服务器和 TVBox 设备之间必须网络可达。
@@ -88,8 +88,8 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 
-COPY server.py network.py platform_common.py douyu_resolver.py huya_resolver.py bilibili_resolver.py douyin_resolver.py douyin_sign.js kuaishou_resolver.py catalog.json ./
-RUN node --check douyin_sign.js
+COPY server.py network.py platform_common.py douyu_resolver.py huya_resolver.py bilibili_resolver.py douyin_resolver.py douyin_sign.py kuaishou_resolver.py catalog.json ./
+RUN /opt/venv/bin/python -c "import douyin_sign"
 
 EXPOSE 8868
 
@@ -157,7 +157,7 @@ sudo -u tvbox-live python3 -m venv .venv
 sudo -u tvbox-live .venv/bin/python -m pip install --upgrade pip
 sudo -u tvbox-live .venv/bin/pip install -r requirements.txt
 
-sudo -u tvbox-live node --check douyin_sign.js
+sudo -u tvbox-live .venv/bin/python -m py_compile douyin_sign.py douyin_resolver.py
 ```
 
 如果服务器上保留了测试文件，可以运行：
@@ -178,7 +178,7 @@ TVBOX_PLATFORM_LIVE_KUAISHOU_COOKIE=
 TVBOX_PLATFORM_LIVE_KUAISHOU_KWW=
 TVBOX_PLATFORM_LIVE_HUYA_COOKIE=
 
-# 可选：Node.js 不在 PATH 时填写绝对路径
+# 可选：Node.js 不在 PATH 时填写绝对路径（斗鱼动态签名仍需要 Node.js）
 # TVBOX_PLATFORM_LIVE_NODE=/usr/bin/node
 ```
 
@@ -263,7 +263,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\pip.exe install -r requirements.txt
 
-node --check douyin_sign.js
+.\.venv\Scripts\python.exe -m py_compile douyin_sign.py douyin_resolver.py
 .\.venv\Scripts\python.exe server.py --host 0.0.0.0 --port 8868
 ```
 
@@ -369,13 +369,20 @@ https://live.example.com
 /opt/tvbox-platform-live/.venv/bin/python server.py
 ```
 
-### 3. 抖音报签名助手启动失败
+### 3. 抖音签名或斗鱼动态签名失败
 
-检查 Node.js：
+抖音 `a_bogus` 现在由纯 Python 模块 `douyin_sign.py` 计算，不再调用 Node.js。先确认 `douyin_sign.py` 已和 `douyin_resolver.py` 上传到同一目录，再执行：
+
+```bash
+cd /opt/tvbox-platform-live
+.venv/bin/python -m py_compile douyin_sign.py douyin_resolver.py
+.venv/bin/python -m unittest discover -s . -p 'test_*.py' -v
+```
+
+斗鱼动态签名仍然需要 Node.js。如果斗鱼解析报执行签名脚本失败，先检查：
 
 ```bash
 node --version
-node --check /opt/tvbox-platform-live/douyin_sign.js
 ```
 
 如果 Node 不在服务的 PATH 中，在 `/etc/tvbox-platform-live.env` 设置：
@@ -417,11 +424,11 @@ sudo ss -lntp | grep 8868
 可以把下面这段直接交给服务器上的 AI：
 
 ```text
-请在这台服务器部署 TVBox 多平台直播解析服务。当前版本的 HTTP 服务是 Python，Node.js 只用于抖音签名，不能执行 `node server.py`。如果主机没有 Python，优先使用 Docker，在 Node.js 基础镜像内运行 Python；不要把五个平台适配器改成临时的半成品 Node.js 实现。
+请在这台服务器部署 TVBox 多平台直播解析服务。当前版本的 HTTP 服务是 Python，Node.js 只用于斗鱼的动态签名，抖音签名由纯 Python 的 douyin_sign.py 计算，不能执行 `node server.py`。如果主机没有 Python，优先使用 Docker，在 Node.js 基础镜像内运行 Python；不要把五个平台适配器改成临时的半成品 Node.js 实现。
 
-1. 将 platform_live_server 目录中的 server.py、network.py、platform_common.py、douyu_resolver.py、huya_resolver.py、bilibili_resolver.py、douyin_resolver.py、douyin_sign.js、kuaishou_resolver.py、catalog.json、requirements.txt 上传到固定目录。
+1. 将 platform_live_server 目录中的 server.py、network.py、platform_common.py、douyu_resolver.py、huya_resolver.py、bilibili_resolver.py、douyin_resolver.py、douyin_sign.py、kuaishou_resolver.py、catalog.json、requirements.txt 上传到固定目录。
 2. 如果允许主机安装 Python，安装 Python 3.11+、Node.js LTS，创建独立 Python venv，并执行 pip install -r requirements.txt；如果不允许安装 Python，按本文 Dockerfile 构建并运行容器。
-3. 运行 node --check douyin_sign.js 和 Python 单元测试；Docker 部署至少检查镜像构建时的 Node 语法检查，并在容器内运行测试。
+3. 确认 node --version 可用（斗鱼动态签名仍需 Node.js），运行 python -m py_compile douyin_sign.py douyin_resolver.py 和 Python 单元测试；Docker 部署至少检查镜像构建时的模块导入和容器内测试。
 4. 直接部署时使用专用非 root 用户启动：python server.py --host 0.0.0.0 --port 8868 --cache-seconds 30 --timeout 10；Docker 部署时使用 `--restart unless-stopped`。
 5. 直接部署配置 systemd 开机自启和自动重启；Docker 部署保留容器自动重启策略。
 6. 只允许 TVBox 所在局域网/VPN 网段访问 8868，不要直接暴露公网。
