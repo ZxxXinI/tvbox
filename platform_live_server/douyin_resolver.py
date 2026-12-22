@@ -324,6 +324,8 @@ class DouyinResolver:
         options = pull_data.get("options") if isinstance(pull_data.get("options"), dict) else {}
         qualities = options.get("qualities") if isinstance(options.get("qualities"), list) else []
         groups: dict[int, tuple[str, list[LiveStreamCandidate]]] = {}
+        # 每档声明的（像素数, 码率）：未登录时“原画”会被降成超清，按实际参数选才拿得到真正最清楚的
+        scores: dict[int, tuple[int, int, int]] = {}
         stream_data = pull_data.get("stream_data")
         decoded_stream: dict = {}
         if isinstance(stream_data, str) and stream_data.startswith("{"):
@@ -332,6 +334,8 @@ class DouyinResolver:
                 decoded_stream = parsed.get("data", parsed) if isinstance(parsed, dict) else {}
             except json.JSONDecodeError:
                 decoded_stream = {}
+        if not isinstance(decoded_stream, dict):
+            decoded_stream = {}
         for quality in qualities:
             if not isinstance(quality, dict):
                 continue
@@ -340,19 +344,57 @@ class DouyinResolver:
             sdk_key = text(quality.get("sdk_key"))
             source = decoded_stream.get(sdk_key, {}) if sdk_key else {}
             main = source.get("main", {}) if isinstance(source, dict) else {}
+            if not isinstance(main, dict):
+                continue
             urls = [main.get("flv"), main.get("hls")]
             candidates = self._url_candidates(urls)
             if candidates:
                 groups[level] = (name, candidates)
+                score = self._declared_score(main.get("sdk_params"), sdk_key=sdk_key)
+                if score:
+                    scores[level] = score
+                else:
+                    scores.pop(level, None)
         if not groups:
             groups = self._fallback_quality_groups(room, qualities)
         if not groups:
             groups = self._recursive_quality_groups(stream_url)
         if not groups:
             return [], ""
-        best_level = max(groups)
+        if scores:
+            # 真正的直出原画（sdk_key=origin 且未填转码 resolution）画质高于所有 720p/1080p 转码档；
+            # 若未登录被降级，抖音会在 origin 里填入转码后的 resolution（如 1280x720），此时按像素+码率择优
+            best_level = max(
+                scores,
+                key=lambda level: (scores[level][0], scores[level][1], scores[level][2], -level),
+            )
+            unmeasured_level = max((level for level in groups if level not in scores), default=best_level)
+            if scores[best_level][0] == 0 and unmeasured_level > best_level:
+                best_level = unmeasured_level
+        else:
+            best_level = max(groups)
         name, candidates = groups[best_level]
         return candidates, name
+
+    @staticmethod
+    def _declared_score(sdk_params: object, sdk_key: str = "") -> tuple[int, int, int] | None:
+        """stream_data 里每档的 sdk_params：{"resolution": "1920x1080", "vbitrate": 8000000, ...}。"""
+        if isinstance(sdk_params, str):
+            try:
+                sdk_params = json.loads(sdk_params)
+            except json.JSONDecodeError:
+                return None
+        if not isinstance(sdk_params, dict):
+            return None
+        raw_res = str(sdk_params.get("resolution") or "").strip()
+        width, _, height = raw_res.partition("x")
+        pixels = int(width) * int(height) if width.isdigit() and height.isdigit() else 0
+        try:
+            bitrate = int(sdk_params.get("vbitrate") or 0)
+        except (TypeError, ValueError):
+            bitrate = 0
+        is_passthrough_origin = 1 if (sdk_key.lower() == "origin" and not raw_res and bitrate > 0) else 0
+        return (is_passthrough_origin, pixels, bitrate) if (is_passthrough_origin or pixels or bitrate) else None
 
     def _fallback_quality_groups(self, room: dict, qualities: list[object]) -> dict[int, tuple[str, list[LiveStreamCandidate]]]:
         stream_url = room.get("stream_url") if isinstance(room.get("stream_url"), dict) else {}

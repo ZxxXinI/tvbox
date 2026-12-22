@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -17,6 +18,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
+import com.tvbox.app.data.LiveStreamTypeProbe
+import com.tvbox.app.data.ResolvedLiveStream
 import com.tvbox.app.domain.LiveChannelLine
 import com.tvbox.app.domain.LiveFailure
 import com.tvbox.app.domain.LivePlaybackWatchdog
@@ -32,6 +35,11 @@ private object LiveLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
         if (loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST &&
             (status == 401 || status == 403 || status == 404 || status == 410)
         ) return C.TIME_UNSET
+        if (loadErrorInfo.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST &&
+            (loadErrorInfo.exception is ParserException || status == 602)
+        ) {
+            return if (loadErrorInfo.errorCount <= 2) 500L else C.TIME_UNSET
+        }
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
@@ -54,12 +62,23 @@ internal suspend fun ExoPlayer.playLiveAttempt(
     line: LiveChannelLine,
     settings: PlaybackBufferSettings,
     forceHls: Boolean,
+    startupStartedAtMs: Long,
     mediaId: String,
     mp2: Mp2Audio,
     onStable: () -> Unit,
 ): LiveFailure {
-    val mime = if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType
-    val item = MediaItem.Builder().setMediaId(mediaId).setUri(line.url).setMimeType(mime).build()
+    val startupMs = settings.normalized().startupSeconds * 1_000L
+    val startupDeadline = startupStartedAtMs + startupMs
+    val remainingMs = startupDeadline - SystemClock.elapsedRealtime()
+    if (remainingMs <= 0) return LiveFailure.Playback
+    val resolved = if (forceHls || line.mimeType != null) {
+        ResolvedLiveStream(line.url, if (forceHls) MimeTypes.APPLICATION_M3U8 else line.mimeType)
+    } else {
+        LiveStreamTypeProbe.resolve(line.url, line.headers, minOf(remainingMs, startupMs / 3, 2_000L))
+    }
+    if (SystemClock.elapsedRealtime() >= startupDeadline) return LiveFailure.Playback
+    val mime = resolved.mimeType
+    val item = MediaItem.Builder().setMediaId(mediaId).setUri(resolved.url).setMimeType(mime).build()
     val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(line.headers)
     val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
         .setLoadErrorHandlingPolicy(LiveLoadErrorPolicy)
@@ -74,10 +93,14 @@ internal suspend fun ExoPlayer.playLiveAttempt(
     var stableSince: Long? = null
     var initialPosition = 0L
     var stableReported = false
+    var hasReachedReady = false
     val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
-                monitor.onReady(true, SystemClock.elapsedRealtime())
+                val now = SystemClock.elapsedRealtime()
+                if (!hasReachedReady && now >= startupDeadline) return
+                hasReachedReady = true
+                monitor.onReady(true, now)
             } else {
                 stableSince = null
                 watchdog.onPaused()
@@ -85,7 +108,7 @@ internal suspend fun ExoPlayer.playLiveAttempt(
         }
     }
     // Arm the timeout explicitly, even when consecutive sources both buffer.
-    monitor.onBuffering(true, SystemClock.elapsedRealtime())
+    monitor.onBuffering(true, startupStartedAtMs)
     addListener(listener)
     try {
         mp2.startStream()
@@ -94,11 +117,12 @@ internal suspend fun ExoPlayer.playLiveAttempt(
         play()
         while (true) {
             val now = SystemClock.elapsedRealtime()
+            if (!hasReachedReady && now >= startupDeadline) return LiveFailure.Playback
             val error = playerError
             if (error != null) {
                 if (mp2.retryWithSystem(this, error)) {
                     monitor.onMediaChanged()
-                    monitor.onBuffering(true, now)
+                    monitor.onBuffering(true, if (hasReachedReady) now else startupStartedAtMs)
                     watchdog.onPaused()
                     stableSince = null
                     continue
@@ -107,7 +131,7 @@ internal suspend fun ExoPlayer.playLiveAttempt(
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
                 val hls = mime == MimeTypes.APPLICATION_M3U8 ||
                     item.localConfiguration?.uri?.path.orEmpty().endsWith(".m3u8", ignoreCase = true)
-                return if (unknown && !hls) {
+                return if (unknown && !hls && !hasReachedReady) {
                     LiveFailure.UnrecognizedFormat
                 } else LiveFailure.Playback
             }
@@ -126,7 +150,7 @@ internal suspend fun ExoPlayer.playLiveAttempt(
                     stableReported = true
                 }
             }
-            delay(200L)
+            delay(if (hasReachedReady) 200L else (startupDeadline - now).coerceIn(1L, 200L))
         }
     } finally {
         removeListener(listener)

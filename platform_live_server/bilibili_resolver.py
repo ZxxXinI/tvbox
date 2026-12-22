@@ -19,6 +19,7 @@ from platform_common import (
     PlatformResolverError,
     ResolvedLiveStream,
     infer_protocol,
+    is_pcdn_url,
     positive_int,
     text,
     unique_candidates,
@@ -228,14 +229,16 @@ class BilibiliResolver:
             raise PlatformResolverError("B站未返回可用画质")
         selected_qn = max(accepted)
         selected = self._get_play_url(room_id, qn=selected_qn)
-        candidates = self._extract_candidates(selected)
+        candidates, actual_qn = self._extract_quality_candidates(selected)
+        if not candidates:
+            candidates, actual_qn = self._extract_quality_candidates(play_url)
         if not candidates:
             raise PlatformResolverError("B站未返回可播放地址")
         return ResolvedLiveStream(
             room_id=room_id,
             title=text(room.get("title"), f"B站直播 {room_id}"),
             anchor=self._anchor_name(room_info),
-            quality=quality_map.get(selected_qn, "未知清晰度"),
+            quality=quality_map.get(actual_qn, "未知清晰度"),
             candidates=candidates,
             headers={"Referer": f"https://live.bilibili.com/{room_id}", "User-Agent": USER_AGENT},
         )
@@ -296,10 +299,14 @@ class BilibiliResolver:
 
     @staticmethod
     def _extract_candidates(play_url: dict) -> tuple[LiveStreamCandidate, ...]:
+        return BilibiliResolver._extract_quality_candidates(play_url)[0]
+
+    @staticmethod
+    def _extract_quality_candidates(play_url: dict) -> tuple[tuple[LiveStreamCandidate, ...], int]:
         streams = play_url.get("stream")
         if not isinstance(streams, list):
-            return ()
-        raw: list[LiveStreamCandidate] = []
+            return (), 0
+        groups: dict[int, list[LiveStreamCandidate]] = {}
         for stream in streams:
             if not isinstance(stream, dict):
                 continue
@@ -310,16 +317,22 @@ class BilibiliResolver:
                     if not isinstance(codec, dict):
                         continue
                     base = text(codec.get("base_url"))
+                    qn = positive_int(codec.get("current_qn"))
                     for info in codec.get("url_info", []) if isinstance(codec.get("url_info"), list) else []:
                         if not isinstance(info, dict):
                             continue
-                        url = f"{text(info.get('host')).rstrip('/')}{base}{text(info.get('extra'))}"
-                        if url:
-                            host = urlparse(url).hostname or "默认"
-                            raw.append(LiveStreamCandidate(host, url, infer_protocol(url)))
-        normal = [item for item in raw if "mcdn" not in item.url.lower()]
-        delayed = [item for item in raw if "mcdn" in item.url.lower()]
-        return unique_candidates([*normal, *delayed])
+                        base_host = text(info.get("host")).rstrip("/")
+                        if not base_host.startswith(("http://", "https://")) or not base:
+                            continue
+                        url = f"{base_host}{base}{text(info.get('extra'))}"
+                        host = urlparse(url).hostname
+                        if host:
+                            groups.setdefault(qn, []).append(LiveStreamCandidate(host, url, infer_protocol(url)))
+        qn = max(groups, default=0)
+        raw = groups.get(qn, [])
+        normal = [item for item in raw if not is_pcdn_url(item.url)]
+        delayed = [item for item in raw if is_pcdn_url(item.url)]
+        return unique_candidates([*normal, *delayed]), qn
 
     def _signed_get(self, url: str, params: dict[str, object]) -> dict:
         try:
