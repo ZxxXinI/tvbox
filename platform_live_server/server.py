@@ -32,6 +32,7 @@ from platform_common import (
     LiveStreamCandidate,
     PlatformResolverError,
     ResolvedLiveStream,
+    rank_live_candidates_by_speed,
 )
 
 
@@ -285,15 +286,17 @@ class LiveService:
             if force_refresh
             else self.cache.get_or_resolve(adapter.site_id, room_id, adapter.resolve)
         )
+        ranked_candidates = rank_live_candidates_by_speed(stream.candidates)
+        primary = ranked_candidates[0] if ranked_candidates else None
         return {
             "live": True,
             "roomId": stream.room_id,
             "title": stream.title,
             "anchor": stream.anchor,
             "quality": stream.quality,
-            "protocol": stream.protocol,
+            "protocol": primary.protocol if primary else stream.protocol,
             "isLoop": stream.is_loop,
-            "url": stream.url,
+            "url": primary.url if primary else stream.url,
             "headers": stream.headers,
             "streams": [
                 {
@@ -301,7 +304,7 @@ class LiveService:
                     "url": candidate.url,
                     "protocol": candidate.protocol,
                 }
-                for candidate in stream.candidates
+                for candidate in ranked_candidates
             ],
             "cacheSecondsRemaining": cache_remaining,
         }
