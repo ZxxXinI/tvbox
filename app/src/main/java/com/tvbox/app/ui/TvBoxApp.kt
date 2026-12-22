@@ -628,7 +628,7 @@ private fun HistoryScreen(
         pendingDelete?.let { target ->
             HistoryConfirmDialog(
                 title = "删除观看记录",
-                message = "确定删除《${target.movieName}》的观看记录吗？其他记录不受影响。",
+                message = "确定删除《${target.movieName}》的观看记录吗？",
                 confirmText = "删除",
                 onConfirm = {
                     val items = state.historyItems
