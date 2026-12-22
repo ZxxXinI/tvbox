@@ -107,13 +107,20 @@ internal fun PlatformLiveRoomsPanel(
     val selectedRoomFocusRequester = remember { FocusRequester() }
     val loadMoreTargetFocusRequester = remember { FocusRequester() }
     val loadMoreCardFocusRequester = remember { FocusRequester() }
-    var pendingLoadMoreFocusIndex by remember(state.platformLiveSelectedSite?.id, state.platformLiveSelectedCategory?.id) {
+    val query = state.platformLiveRoomQuery
+    var pendingLoadMoreFocusIndex by remember(state.platformLiveSelectedSite?.id, state.platformLiveSelectedCategory?.id, query) {
         mutableStateOf<Int?>(null)
     }
-    val query = state.platformLiveRoomQuery
     val searching = !favoritesMode && query.isNotBlank()
     val rooms = remember(state.platformLiveRooms, query) { state.visiblePlatformLiveRooms }
     val hasMore = !favoritesMode && state.platformLiveRoomPage < state.platformLiveRoomPageCount
+    val loadMoreRoomFocusIndex = pendingLoadMoreFocusIndex?.let { index ->
+        when {
+            index < rooms.size -> index
+            !hasMore && rooms.isNotEmpty() -> rooms.lastIndex
+            else -> null
+        }
+    }
     val selectedRoomId = state.platformLiveRooms.getOrNull(state.platformLiveRoomIndex)?.id
     val selectedRoomIndex = rooms.indexOfFirst { it.id == selectedRoomId }.coerceAtLeast(0)
     val loading = !favoritesMode && state.platformLiveLoading
@@ -129,10 +136,10 @@ internal fun PlatformLiveRoomsPanel(
             if (error == null && !loading) gridState.scrollToItem(0)
         }
     }
-    LaunchedEffect(rooms.size, state.platformLiveLoadingMore, pendingLoadMoreFocusIndex) {
-        val target = pendingLoadMoreFocusIndex ?: return@LaunchedEffect
-        if (state.platformLiveLoadingMore) return@LaunchedEffect
-        if (target < rooms.size) {
+    LaunchedEffect(loadMoreRoomFocusIndex, hasMore, state.platformLiveLoadingMore, pendingLoadMoreFocusIndex) {
+        if (pendingLoadMoreFocusIndex == null || state.platformLiveLoadingMore) return@LaunchedEffect
+        val target = loadMoreRoomFocusIndex
+        if (target != null) {
             if (gridState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
                 gridState.scrollToItem(target)
             }
@@ -191,7 +198,7 @@ internal fun PlatformLiveRoomsPanel(
                                     else Modifier
                                 )
                                 .then(
-                                    if (index == pendingLoadMoreFocusIndex) Modifier.focusRequester(loadMoreTargetFocusRequester)
+                                    if (index == loadMoreRoomFocusIndex) Modifier.focusRequester(loadMoreTargetFocusRequester)
                                     else Modifier
                                 ),
                         )
