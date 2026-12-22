@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
@@ -283,10 +284,11 @@ private fun LivePlayerScreen(
             lineCount = currentChannel.lines.size,
             autoSwitch = settings.playbackAgentAutoSwitchEnabled,
             isCurrent = ::isCurrent,
-        ) { index, forceHls, onStable ->
+            nowMs = SystemClock::elapsedRealtime,
+        ) { index, forceHls, startupStartedAtMs, onStable ->
             actions.updateRecoveredLiveLine(selectionId, index)
             player.playLiveAttempt(
-                context, currentChannel.lines[index], settings.playbackBufferSettings, forceHls,
+                context, currentChannel.lines[index], settings.playbackBufferSettings, forceHls, startupStartedAtMs,
                 diagnostics.newLiveAttempt(), decoders.mp2,
                 onStable = {
                     if (isCurrent()) {
