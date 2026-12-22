@@ -61,6 +61,7 @@ import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.components.ShortcutKeyLabel
 import com.tvbox.app.ui.components.formatPlaybackPosition
+import com.tvbox.app.ui.components.historyLongPressToDelete
 import com.tvbox.app.ui.components.rememberDoubanPosterRequest
 import com.tvbox.app.ui.theme.TvColors
 
@@ -243,7 +244,12 @@ internal fun DefaultHomeDoubanCard(
 }
 
 @Composable
-internal fun DefaultHomeResumeCard(item: WatchHistoryItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DefaultHomeResumeCard(
+    item: WatchHistoryItem,
+    onClick: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val episode = item.episodeTitle.ifBlank { "第 ${item.episodeIndex + 1} 集" }
     val duration = if (item.durationMs > 0) {
         val minutesLeft = (item.durationMs - item.positionMs).coerceAtLeast(0) / 60_000
@@ -256,6 +262,7 @@ internal fun DefaultHomeResumeCard(item: WatchHistoryItem, onClick: () -> Unit, 
         image = item.posterUrl,
         modifier = modifier,
         onClick = onClick,
+        onLongPress = onLongPress,
         aspectRatio = 438f / 220f,
     ) {
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
@@ -284,6 +291,7 @@ private fun HomeCard(
     image: Any?,
     modifier: Modifier,
     onClick: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     subtitle: String = "",
     aspectRatio: Float = 284f / 256f,
     overlays: @Composable BoxScope.() -> Unit,
@@ -291,7 +299,9 @@ private fun HomeCard(
     var focused by remember { mutableStateOf(false) }
     var imageFailed by remember(image) { mutableStateOf(image == null || image == "") }
     Column(
-        modifier.onFocusChanged { focused = it.isFocused }
+        modifier
+            .then(onLongPress?.let { Modifier.historyLongPressToDelete(it) } ?: Modifier)
+            .onFocusChanged { focused = it.isFocused }
             .clickable(role = Role.Button, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {

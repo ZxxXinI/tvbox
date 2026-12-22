@@ -709,3 +709,56 @@
 - 隔离包：`com.tvbox.app.immersiveqa`，设备 `emulator-5554`。
 - 真实数据验证：菜单键展开、返回键关闭、向下滚动自动收起、右上角菜单入口保留。
 - Release 测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.4.8-immersive-top-navigation-test-release.apk`。
+## 2026-12-21 06:36 - 单条观看记录删除
+
+## File Changes
+
+- File path: `app/src/main/java/com/tvbox/app/data/HistoryRepository.kt`
+  - Reason: 支持删除指定观看记录。
+  - Purpose: 按 `apiLineId + movieId` 删除本机历史数据并持久化。
+- File path: `app/src/main/java/com/tvbox/app/ui/TvBoxViewModel.kt`
+  - Reason: 页面需要调用单条删除操作。
+  - Purpose: 增加删除入口并与播放进度保存共用历史写入锁。
+- File path: `app/src/main/java/com/tvbox/app/ui/components/Common.kt`
+  - Reason: 历史卡片和继续观看卡片需要统一处理遥控器长按确认键。
+  - Purpose: 增加长按识别、删除确认弹窗和历史卡片回调。
+- File path: `app/src/main/java/com/tvbox/app/ui/DefaultHome.kt`
+  - Reason: 默认主题的“继续观看”卡片需要支持单条删除。
+  - Purpose: 将长按删除回调传给历史卡片，普通影片卡片不启用该功能。
+- File path: `app/src/main/java/com/tvbox/app/ui/ImmersiveThemeScreens.kt`
+  - Reason: 沉浸主题的“继续观看”卡片需要支持单条删除。
+  - Purpose: 为沉浸主题历史卡片接入统一长按处理。
+- File path: `app/src/main/java/com/tvbox/app/ui/TvBoxApp.kt`
+  - Reason: 历史页和默认主题首页需要显示删除确认框并刷新列表。
+  - Purpose: 保存待删除记录并调用 ViewModel 删除入口。
+- File path: `app/src/main/java/com/tvbox/app/ui/ImmersiveHome.kt`
+  - Reason: 沉浸主题首页需要显示删除确认框并刷新列表。
+  - Purpose: 接入继续观看卡片的删除状态和确认操作。
+- File path: `app/src/test/java/com/tvbox/app/ui/TvBoxBrowseRecoveryTest.kt`
+  - Reason: 历史仓库接口增加了单条删除方法。
+  - Purpose: 更新测试替身以保持单元测试可运行。
+
+## Bug Record
+
+- Time: 2026-12-21 06:36
+- Symptoms: 观看记录只能全部清空，无法从单张卡片删除。
+- Attempted fix: 短按确认键保持播放行为，确认键长按触发删除确认框，确认后移除对应记录。
+- Temporary solution: 暂无。
+
+## Verification
+
+- 单元测试：209 项通过。
+- `emulator-5554`：历史页长按确认键弹出删除确认框，选择“删除”后卡片消失。
+- 继续观看卡片使用同一删除回调链路。
+## 2026-12-21 06:42 - 单条观看记录删除测试包
+
+## Verification
+
+- `:app:testDebugUnitTest`：209 项测试通过，失败 0，错误 0。
+- `:app:assembleRelease`：通过。
+- `:app:lintVitalRelease`：通过。
+- Release 测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.4.8-history-delete-test-release.apk`。
+- 版本：`1.4.8`，版本号 `10408`。
+- 签名证书 SHA-256：`7244ed4db1ee7488c98d1df3c80b2ccacf72e7983aca3f6341c6268ae1dd8b09`。
+- SHA-256：`1446ad1b8a3a93797f8b5f2e6918adb7946d57ca4a465a928a3302a85e9718a6`。
+- `emulator-5554`：历史卡片长按确认键弹出删除确认框，选择“删除”后记录消失。

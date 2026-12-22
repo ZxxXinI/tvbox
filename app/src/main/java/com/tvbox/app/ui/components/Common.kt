@@ -1,6 +1,7 @@
 ﻿package com.tvbox.app.ui.components
 
 import android.net.Uri
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -23,12 +24,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -37,10 +40,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -600,11 +607,13 @@ fun HistoryItemCard(
     item: WatchHistoryItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(8.dp)
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
+            .then(onLongPress?.let { Modifier.historyLongPressToDelete(it) } ?: Modifier)
             .tvFocusScale(shape = shape)
             .clip(shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -670,6 +679,61 @@ fun HistoryItemCard(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+internal fun Modifier.historyLongPressToDelete(onLongPress: () -> Unit): Modifier = composed {
+    var longPressTriggered by remember { mutableStateOf(false) }
+    onPreviewKeyEvent { event ->
+        val keyCode = event.nativeKeyEvent.keyCode
+        if (
+            keyCode != AndroidKeyEvent.KEYCODE_DPAD_CENTER &&
+            keyCode != AndroidKeyEvent.KEYCODE_ENTER &&
+            keyCode != AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+        ) {
+            return@onPreviewKeyEvent false
+        }
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                if (event.nativeKeyEvent.repeatCount > 0 && !longPressTriggered) {
+                    longPressTriggered = true
+                    onLongPress()
+                    true
+                } else {
+                    longPressTriggered
+                }
+            }
+            KeyEventType.KeyUp -> {
+                val consumed = longPressTriggered
+                longPressTriggered = false
+                consumed
+            }
+            else -> longPressTriggered
+        }
+    }
+}
+
+@Composable
+internal fun DeleteHistoryDialog(
+    item: WatchHistoryItem?,
+    onDismiss: () -> Unit,
+    onDelete: (WatchHistoryItem) -> Unit,
+) {
+    if (item == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("删除观看记录") },
+        text = { Text("确定删除《${item.movieName}》的观看记录吗？") },
+        confirmButton = {
+            Button(onClick = { onDelete(item) }) {
+                Text("删除")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
 }
 
 @Composable

@@ -1003,6 +1003,7 @@ class TvBoxBrowseRecoveryTest {
                 historyRepository = object : HistoryRepository {
                     override suspend fun getHistory() = listOf(history)
                     override suspend fun saveProgress(item: WatchHistoryItem) = listOf(item)
+                    override suspend fun deleteItem(item: WatchHistoryItem) = emptyList<WatchHistoryItem>()
                     override suspend fun clearHistory() = emptyList<WatchHistoryItem>()
                 },
                 platformLiveFavoritesRepository = object : PlatformLiveFavoritesRepository {

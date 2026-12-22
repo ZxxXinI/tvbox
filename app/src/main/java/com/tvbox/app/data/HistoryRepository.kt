@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 interface HistoryRepository {
     suspend fun getHistory(): List<WatchHistoryItem>
     suspend fun saveProgress(item: WatchHistoryItem): List<WatchHistoryItem>
+    suspend fun deleteItem(item: WatchHistoryItem): List<WatchHistoryItem>
     suspend fun clearHistory(): List<WatchHistoryItem>
 }
 
@@ -40,6 +41,18 @@ class SharedHistoryRepository(context: Context) : HistoryRepository {
             }.take(MAX_HISTORY_ITEMS)
             check(prefs.edit().putString(KEY_ITEMS, json.encodeToString(updated)).commit()) {
                 "Unable to save watch history"
+            }
+            updated
+        }
+    }
+
+    override suspend fun deleteItem(item: WatchHistoryItem): List<WatchHistoryItem> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = readHistory().filterNot {
+                it.apiLineId == item.apiLineId && it.movieId == item.movieId
+            }
+            check(prefs.edit().putString(KEY_ITEMS, json.encodeToString(updated)).commit()) {
+                "Unable to delete watch history"
             }
             updated
         }

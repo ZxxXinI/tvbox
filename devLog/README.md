@@ -1150,3 +1150,16 @@
   - `:app:testDebugUnitTest` 通过，209 项测试，失败 0，错误 0。
   - 签名 Release 构建和 `lintVitalRelease` 通过。
   - 在 `emulator-5554` 隔离包中使用真实量子源数据验证菜单键展开、返回关闭、滚动自动收起和右上角触摸入口。
+### 2026-12-21 06:36 - 单条观看记录删除
+
+- Branch doc: `devLog/home-player-ui.md`
+- Summary:
+  - 历史页卡片和首页“继续观看”卡片支持长按遥控器确认键打开删除确认框。
+  - 删除按接口 ID 和影片 ID 定位，确认后立即刷新首页、沉浸主题首页和历史页列表。
+  - 短按确认键继续沿用原来的进入播放行为。
+### 2026-12-21 06:42 - 单条观看记录删除测试包
+
+- Branch doc: `devLog/home-player-ui.md`
+- Verification:
+  - 签名 Release 构建和 `lintVitalRelease` 通过。
+  - 测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.4.8-history-delete-test-release.apk`。

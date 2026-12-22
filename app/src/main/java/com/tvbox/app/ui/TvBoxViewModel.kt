@@ -1183,6 +1183,17 @@ class TvBoxViewModel(
         }
     }
 
+    fun deleteHistoryItem(item: WatchHistoryItem) {
+        viewModelScope.launch {
+            historyWriteMutex.withLock {
+                runCatching { historyRepository.deleteItem(item) }
+                    .onSuccess { history ->
+                        _state.update { it.copy(historyItems = history) }
+                    }
+            }
+        }
+    }
+
     fun updateStartupUpdateCheck(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(checkUpdatesOnStartup = enabled)
         saveSettings(settings)

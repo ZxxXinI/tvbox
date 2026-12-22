@@ -52,8 +52,10 @@ import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.DoubanHotItem
 import com.tvbox.app.domain.HomeCatalogKind
 import com.tvbox.app.domain.Movie
+import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.continueWatching
 import com.tvbox.app.domain.homeCatalogKind
+import com.tvbox.app.ui.components.DeleteHistoryDialog
 import com.tvbox.app.ui.theme.TvDimens
 import com.tvbox.app.ui.theme.TvLayout
 import kotlinx.coroutines.CancellationException
@@ -210,6 +212,7 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         state.movies.filter { it.typeName in movieTypes || it.typeId in filmCategories.allIds }
     }.take(5).map { it.shelfCard(actions) }
     val recent = state.historyItems.continueWatching()
+    var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
     val listState = rememberLazyListState()
     val focus = rememberReturnFocus()
     val initialKey = remember { focus.lastKey }
@@ -224,6 +227,14 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val heroVisible = listState.firstVisibleItemIndex == 0
     val heroKeys = recommendations.map { "hero:${it.item.key}" }
     val recentKeys = recent.map { "continue:${it.apiLineId}:${it.movieId}" }
+    DeleteHistoryDialog(
+        item = deleteHistoryItem,
+        onDismiss = { deleteHistoryItem = null },
+        onDelete = {
+            deleteHistoryItem = null
+            actions.deleteHistoryItem(it)
+        },
+    )
     BackHandler(enabled = navigationVisible) {
         actions.setImmersiveHomeNavigationVisible(false)
     }
@@ -328,6 +339,7 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         focus.mark("continue:${it.apiLineId}:${it.movieId}", 1)
                         actions.resumeHistory(it, TvScreen.Home)
                     },
+                    onDelete = { deleteHistoryItem = it },
                 )
             }
             itemsIndexed(shelves, key = { _, shelf -> shelf.shelf.name }) { index, shelf ->

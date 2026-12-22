@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.SaveableStateHolder
+import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.continueWatching
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -85,6 +86,7 @@ import com.tvbox.app.ui.components.AppHeader
 import com.tvbox.app.ui.components.AppNavigationRail
 import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.DoubanHotPosterCard
+import com.tvbox.app.ui.components.DeleteHistoryDialog
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.HistoryItemCard
 import com.tvbox.app.ui.components.LoadingState
@@ -400,12 +402,21 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
     var forceNavigationVisible by remember { mutableStateOf(false) }
     var movingToNavigation by remember { mutableStateOf(false) }
     var navigationUpHeld by remember { mutableStateOf(false) }
+    var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
     val movieGridState = rememberLazyGridState()
     val homeFocus = rememberReturnFocus()
     val homeTopContentVisible by remember {
         derivedStateOf { movieGridState.isAtStart() }
     }
     val showHomeTopContent = forceNavigationVisible || homeTopContentVisible || state.homeLoading || state.homeError != null
+    DeleteHistoryDialog(
+        item = deleteHistoryItem,
+        onDismiss = { deleteHistoryItem = null },
+        onDelete = {
+            deleteHistoryItem = null
+            actions.deleteHistoryItem(it)
+        },
+    )
     LaunchedEffect(Unit) {
         if (homeFocus.lastKey == null) runCatching { allCategoryFocusRequester.requestFocus() }
     }
@@ -508,6 +519,7 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
             onRetryHome = { actions.refreshHome(forceRefresh = true) },
             focus = homeFocus,
             onContinue = { actions.resumeHistory(it, TvScreen.Home) },
+            onDeleteHistory = { deleteHistoryItem = it },
             onMoveToNavigation = {
                 navigationUpHeld = true
                 forceNavigationVisible = true
@@ -625,9 +637,18 @@ private fun HistoryScreen(
 ) {
     PageSurface { padding ->
         var confirmClearHistory by remember { mutableStateOf(false) }
+        var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
         val historyGrid = rememberLazyGridState()
         val historyFocus = rememberReturnFocus()
         RestoreGridFocus(historyFocus, historyGrid, state.historyItems.mapIndexed { index, item -> "${item.apiLineId}:${item.movieId}" to index })
+        DeleteHistoryDialog(
+            item = deleteHistoryItem,
+            onDismiss = { deleteHistoryItem = null },
+            onDelete = {
+                deleteHistoryItem = null
+                actions.deleteHistoryItem(it)
+            },
+        )
         if (confirmClearHistory) {
             AlertDialog(
                 onDismissRequest = { confirmClearHistory = false },
@@ -708,7 +729,7 @@ private fun HistoryScreen(
                         HistoryItemCard(item = item, onClick = {
                             historyFocus.mark("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item))
                             actions.resumeHistory(item, TvScreen.History)
-                        },
+                        }, onLongPress = { deleteHistoryItem = item },
                             modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)))
                     }
                 }
@@ -971,6 +992,7 @@ private fun MovieGrid(
     contentWidth: Dp,
     focus: ReturnFocus,
     onContinue: (com.tvbox.app.domain.WatchHistoryItem) -> Unit,
+    onDeleteHistory: (com.tvbox.app.domain.WatchHistoryItem) -> Unit,
     onMoveToNavigation: () -> Unit,
     onContentFocused: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1056,8 +1078,21 @@ private fun MovieGrid(
                                 }
                                 val cardModifier = Modifier.width(resumeWidth).then(focus.modifier(key, 0))
                                     .onFocusChanged { if (it.hasFocus) onContentFocused() }
-                                if (defaultHome) DefaultHomeResumeCard(history, open, cardModifier)
-                                else HistoryItemCard(history, open, cardModifier)
+                                if (defaultHome) {
+                                    DefaultHomeResumeCard(
+                                        item = history,
+                                        onClick = open,
+                                        onLongPress = { onDeleteHistory(history) },
+                                        modifier = cardModifier,
+                                    )
+                                } else {
+                                    HistoryItemCard(
+                                        item = history,
+                                        onClick = open,
+                                        onLongPress = { onDeleteHistory(history) },
+                                        modifier = cardModifier,
+                                    )
+                                }
                             }
                         }
                     }
