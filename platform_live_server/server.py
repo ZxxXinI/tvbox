@@ -24,6 +24,7 @@ from douyin_resolver import DouyinResolver
 from douyu_resolver import DouyuResolver, DouyuResolverError, parse_room_id
 from huya_resolver import HuyaResolver
 from kuaishou_resolver import KuaishouResolver
+from network import configure_ipv4_preference
 from platform_common import (
     LiveCategory,
     LiveParentCategory,
@@ -37,6 +38,7 @@ from platform_common import (
 
 
 CATALOG_PATH = Path(__file__).with_name("catalog.json")
+CATEGORY_CACHE_SECONDS = 600
 SERVICE_NAME = "tvbox-platform-live"
 SERVICE_VERSION = 4
 
@@ -154,6 +156,8 @@ class LiveService:
     def __init__(self, catalog_path: Path, cache_seconds: int, request_timeout_seconds: int):
         self.catalog_path = catalog_path
         self.cache = StreamCache(cache_seconds=cache_seconds)
+        self._category_cache: dict[str, tuple[float, dict[str, object]]] = {}
+        self._category_cache_lock = threading.Lock()
         self.adapters = {
             "douyu": DouyuAdapter(request_timeout_seconds),
             "huya": HuyaResolver(
@@ -190,8 +194,12 @@ class LiveService:
 
     def categories(self, site: str) -> dict[str, object]:
         adapter = self._adapter(site)
+        with self._category_cache_lock:
+            cached = self._category_cache.get(adapter.site_id)
+            if cached is not None and cached[0] > time.monotonic():
+                return cached[1]
         parent_categories, categories = adapter.get_category_tree()
-        return {
+        payload = {
             "site": adapter.site_id,
             "parentCategories": [
                 {
@@ -212,6 +220,10 @@ class LiveService:
                 for category in categories
             ],
         }
+        if categories:
+            with self._category_cache_lock:
+                self._category_cache[adapter.site_id] = (time.monotonic() + CATEGORY_CACHE_SECONDS, payload)
+        return payload
 
     def rooms(self, site: str, category_id: str, page: int) -> dict[str, object]:
         adapter = self._adapter(site)
@@ -406,6 +418,9 @@ def main() -> None:
     parser.add_argument("--cache-seconds", default=30, type=int, help="成功直链的短缓存时间")
     parser.add_argument("--timeout", default=10, type=int, help="请求斗鱼及验证 CDN 的超时秒数")
     args = parser.parse_args()
+
+    if os.environ.get("TVBOX_ALLOW_IPV6") != "1":
+        configure_ipv4_preference()
 
     service = LiveService(
         catalog_path=Path(args.catalog),

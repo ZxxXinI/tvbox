@@ -1,5 +1,7 @@
 ﻿# TVBox 多平台直播解析服务部署说明
 
+直播服务默认优先尝试 IPv4，连接失败后仍可尝试 IPv6。设置 `TVBOX_ALLOW_IPV6=1` 可使用系统的默认地址顺序。服务端按平台缓存有效分类 10 分钟，空响应会在下次访问时重新请求。
+
 本文用于把 `platform_live_server` 部署到真正的 Linux 服务器或 Windows 服务器。部署完成后，TVBox 只通过 HTTP API 获取分类、直播间和临时播放地址；视频流仍由 TVBox 直接连接各平台 CDN，服务器不会转发视频流。
 
 ## 重要结论：当前版本不能只用 Node.js 启动
@@ -26,6 +28,7 @@ node server.js
 ```text
 platform_live_server/
 ├─ server.py
+├─ network.py
 ├─ platform_common.py
 ├─ douyu_resolver.py
 ├─ huya_resolver.py
@@ -41,6 +44,7 @@ platform_live_server/
 其中：
 
 - `server.py`：统一 HTTP 服务和平台注册表。
+- `network.py`：服务端连接的地址顺序和回退策略。
 - `*_resolver.py`：斗鱼、虎牙、哔哩哔哩、抖音、快手适配器。
 - `platform_common.py`：统一分类、房间、画质和播放线路模型。
 - `douyin_sign.js`：抖音 `a_bogus` 签名助手。
@@ -84,7 +88,7 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 
-COPY server.py platform_common.py douyu_resolver.py huya_resolver.py bilibili_resolver.py douyin_resolver.py douyin_sign.js kuaishou_resolver.py catalog.json ./
+COPY server.py network.py platform_common.py douyu_resolver.py huya_resolver.py bilibili_resolver.py douyin_resolver.py douyin_sign.js kuaishou_resolver.py catalog.json ./
 RUN node --check douyin_sign.js
 
 EXPOSE 8868
@@ -415,7 +419,7 @@ sudo ss -lntp | grep 8868
 ```text
 请在这台服务器部署 TVBox 多平台直播解析服务。当前版本的 HTTP 服务是 Python，Node.js 只用于抖音签名，不能执行 `node server.py`。如果主机没有 Python，优先使用 Docker，在 Node.js 基础镜像内运行 Python；不要把五个平台适配器改成临时的半成品 Node.js 实现。
 
-1. 将 platform_live_server 目录中的 server.py、platform_common.py、douyu_resolver.py、huya_resolver.py、bilibili_resolver.py、douyin_resolver.py、douyin_sign.js、kuaishou_resolver.py、catalog.json、requirements.txt 上传到固定目录。
+1. 将 platform_live_server 目录中的 server.py、network.py、platform_common.py、douyu_resolver.py、huya_resolver.py、bilibili_resolver.py、douyin_resolver.py、douyin_sign.js、kuaishou_resolver.py、catalog.json、requirements.txt 上传到固定目录。
 2. 如果允许主机安装 Python，安装 Python 3.11+、Node.js LTS，创建独立 Python venv，并执行 pip install -r requirements.txt；如果不允许安装 Python，按本文 Dockerfile 构建并运行容器。
 3. 运行 node --check douyin_sign.js 和 Python 单元测试；Docker 部署至少检查镜像构建时的 Node 语法检查，并在容器内运行测试。
 4. 直接部署时使用专用非 root 用户启动：python server.py --host 0.0.0.0 --port 8868 --cache-seconds 30 --timeout 10；Docker 部署时使用 `--restart unless-stopped`。
