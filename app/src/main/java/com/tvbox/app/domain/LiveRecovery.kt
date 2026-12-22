@@ -12,15 +12,17 @@ internal suspend fun runLiveRecovery(
     lineCount: Int,
     autoSwitch: Boolean,
     isCurrent: () -> Boolean,
-    play: suspend (index: Int, forceHls: Boolean, onStable: () -> Unit) -> LiveFailure,
+    nowMs: () -> Long,
+    play: suspend (index: Int, forceHls: Boolean, startupStartedAtMs: Long, onStable: () -> Unit) -> LiveFailure,
 ) {
     var index = initialIndex
     var remainingAlternates = if (autoSwitch) lineCount - 1 else 0
     var reconnects = 0
     var forceHls = false
+    var startupStartedAtMs = nowMs()
     while (isCurrent()) {
         currentCoroutineContext().ensureActive()
-        val failure = play(index, forceHls) {
+        val failure = play(index, forceHls, startupStartedAtMs) {
             remainingAlternates = if (autoSwitch) lineCount - 1 else 0
             reconnects = 0
         }
@@ -31,10 +33,12 @@ internal suspend fun runLiveRecovery(
                 remainingAlternates--
                 index = (index + 1) % lineCount
                 forceHls = false
+                startupStartedAtMs = nowMs()
             }
             reconnects < 2 -> {
                 delay(if (reconnects == 0) 1_000L else 3_000L)
                 reconnects++
+                startupStartedAtMs = nowMs()
             }
             else -> return
         }
