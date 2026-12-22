@@ -39,7 +39,7 @@ class LiveRecoveryTest {
     @Test
     fun triesEachLineOnceThenRetriesLastLineTwice() = runBlocking {
         val calls = mutableListOf<Int>()
-        runLiveRecovery(1, 3, true, { true }) { index, _, _ ->
+        runLiveRecovery(1, 3, true, { true }, { 0 }) { index, _, _, _ ->
             calls.add(index)
             LiveFailure.Playback
         }
@@ -49,7 +49,7 @@ class LiveRecoveryTest {
     @Test
     fun disabledSwitchStaysOnSameLineAndAllowsOnlyOneHlsFallback() = runBlocking {
         val calls = mutableListOf<Pair<Int, Boolean>>()
-        runLiveRecovery(1, 3, false, { true }) { index, hls, _ ->
+        runLiveRecovery(1, 3, false, { true }, { 0 }) { index, hls, _, _ ->
             calls.add(index to hls)
             LiveFailure.UnrecognizedFormat
         }
@@ -57,17 +57,31 @@ class LiveRecoveryTest {
     }
 
     @Test
+    fun hlsFallbackSharesStartupClockAndNextLineStartsFresh() = runBlocking {
+        var now = 100L
+        var current = true
+        val starts = mutableListOf<Long>()
+        runLiveRecovery(0, 2, true, { current }, { now }) { index, forceHls, started, _ ->
+            starts.add(started)
+            now += 3_000
+            if (index == 1) current = false
+            if (index == 0 && !forceHls) LiveFailure.UnrecognizedFormat else LiveFailure.Playback
+        }
+        assertEquals(listOf(100L, 100L, 6_100L), starts)
+    }
+
+    @Test
     fun selectionChangeDiscardsAnOldFailureAndCancellationStopsDelayedRetry() = runBlocking {
         var attempts = 0
         var current = true
-        runLiveRecovery(0, 3, true, { current }) { _, _, _ ->
+        runLiveRecovery(0, 3, true, { current }, { 0 }) { _, _, _, _ ->
             current = false
             attempts++
             LiveFailure.Playback
         }
         assertEquals(1, attempts)
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
-            runLiveRecovery(0, 1, true, { true }) { _, _, _ ->
+            runLiveRecovery(0, 1, true, { true }, { 0 }) { _, _, _, _ ->
                 attempts++
                 LiveFailure.Playback
             }

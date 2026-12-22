@@ -19,6 +19,7 @@ from platform_common import (
     PlatformResolverError,
     ResolvedLiveStream,
     infer_protocol,
+    is_pcdn_url,
     positive_int,
     text,
     unique_candidates,
@@ -329,8 +330,8 @@ class BilibiliResolver:
                             groups.setdefault(qn, []).append(LiveStreamCandidate(host, url, infer_protocol(url)))
         qn = max(groups, default=0)
         raw = groups.get(qn, [])
-        normal = [item for item in raw if "mcdn" not in item.url.lower()]
-        delayed = [item for item in raw if "mcdn" in item.url.lower()]
+        normal = [item for item in raw if not is_pcdn_url(item.url)]
+        delayed = [item for item in raw if is_pcdn_url(item.url)]
         return unique_candidates([*normal, *delayed]), qn
 
     def _signed_get(self, url: str, params: dict[str, object]) -> dict:
