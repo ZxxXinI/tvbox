@@ -1,5 +1,6 @@
 ﻿package com.tvbox.app.ui
 
+import com.tvbox.app.domain.WatchHistoryItem
 import android.view.KeyEvent as AndroidKeyEvent
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
@@ -618,29 +619,49 @@ private fun HistoryScreen(
 ) {
     PageSurface { padding ->
         var confirmClearHistory by remember { mutableStateOf(false) }
+        var pendingDelete by remember { mutableStateOf<WatchHistoryItem?>(null) }
+        var deleteByLongPress by remember { mutableStateOf(false) }
+        var focusAfterDelete by remember { mutableStateOf<String?>(null) }
         val historyGrid = rememberLazyGridState()
         val historyFocus = rememberReturnFocus()
         RestoreGridFocus(historyFocus, historyGrid, state.historyItems.mapIndexed { index, item -> "${item.apiLineId}:${item.movieId}" to index })
+        pendingDelete?.let { target ->
+            HistoryConfirmDialog(
+                title = "删除观看记录",
+                message = "确定删除《${target.movieName}》的观看记录吗？",
+                confirmText = "删除",
+                onConfirm = {
+                    val items = state.historyItems
+                    val index = items.indexOf(target)
+                    val neighbor = items.getOrNull(index + 1) ?: items.getOrNull(index - 1)
+                    focusAfterDelete = neighbor?.let { "${it.apiLineId}:${it.movieId}" }
+                    pendingDelete = null
+                    actions.deleteHistoryItem(target)
+                },
+                onDismiss = { pendingDelete = null },
+                swallowHeldOk = deleteByLongPress,
+            )
+        }
+        LaunchedEffect(state.historyItems.size) {
+            val key = focusAfterDelete ?: return@LaunchedEffect
+            repeat(12) {
+                withFrameNanos { }
+                if (historyFocus.request(key)) {
+                    focusAfterDelete = null
+                    return@LaunchedEffect
+                }
+            }
+        }
         if (confirmClearHistory) {
-            AlertDialog(
-                onDismissRequest = { confirmClearHistory = false },
-                title = { Text("清空历史") },
-                text = { Text("确定要清空全部观看历史吗？清空后无法从历史页继续播放。") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            confirmClearHistory = false
-                            actions.clearHistory()
-                        },
-                    ) {
-                        Text("清空")
-                    }
+            HistoryConfirmDialog(
+                title = "清空历史",
+                message = "确定要清空全部观看历史吗？清空后无法从历史页继续播放。",
+                confirmText = "清空",
+                onConfirm = {
+                    confirmClearHistory = false
+                    actions.clearHistory()
                 },
-                dismissButton = {
-                    TextButton(onClick = { confirmClearHistory = false }) {
-                        Text("取消")
-                    }
-                },
+                onDismiss = { confirmClearHistory = false },
             )
         }
         Column(
@@ -659,7 +680,7 @@ private fun HistoryScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "观看记录：继续上次的线路、集数和播放进度",
+                        text = "观看记录：继续上次的线路、集数和播放进度；长按确认键或按菜单键可删除单条",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -698,15 +719,64 @@ private fun HistoryScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(state.historyItems, key = { "${it.apiLineId}:${it.movieId}" }) { item ->
-                        HistoryItemCard(item = item, onClick = {
-                            historyFocus.mark("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item))
-                            actions.resumeHistory(item, TvScreen.History)
-                        },
-                            modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)))
+                        HistoryItemCard(
+                            item = item,
+                            onClick = {
+                                historyFocus.mark("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item))
+                                actions.resumeHistory(item, TvScreen.History)
+                            },
+                            modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)),
+                            onLongClick = { byLongPress ->
+                                deleteByLongPress = byLongPress
+                                pendingDelete = item
+                            },
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HistoryConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    swallowHeldOk: Boolean = false,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    var armed by remember { mutableStateOf(!swallowHeldOk) }
+    val holdGuard = Modifier.onPreviewKeyEvent { event ->
+        val code = event.nativeKeyEvent.keyCode
+        val isOk = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER
+        if (armed || !isOk) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            armed = true
+            return@onPreviewKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyUp) armed = true
+        true
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            SettingsActionButton(text = confirmText, onClick = onConfirm, modifier = holdGuard)
+        },
+        dismissButton = {
+            SettingsActionButton(
+                text = "取消",
+                onClick = onDismiss,
+                modifier = Modifier.focusRequester(cancelFocus).then(holdGuard),
+            )
+        },
+    )
+    LaunchedEffect(Unit) {
+        runCatching { cancelFocus.requestFocus() }
     }
 }
 
