@@ -1,5 +1,9 @@
 ﻿# TVBox AI Dev Log
 
+### 2026-12-22 20:22 - TVBox v1.5.0 双平台正式发布
+
+- GitHub 和 Gitee 使用用户确认的简介，发布同一签名 APK 和更新清单。两个平台的公开附件核验通过，同步非强制 OTA。[发布记录](release.md) · [OTA 记录](ota-update.md)
+
 ### 2026-12-22 20:16 - 准备 TVBox v1.5.0 发布
 
 - 合入 GitHub `main`，保留沉浸主题、平台直播浏览交互及本机首屏缓存。恢复平台直播开发日志、服务目录说明和部署说明的 UTF-8 BOM。签名 Release 与 219 项单元测试验证通过。[发布记录](release.md)

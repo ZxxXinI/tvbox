@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-22 20:22 - TVBox v1.5.0 双平台正式发布
+
+- GitHub 和 Gitee 的 `v1.5.0` 标签均指向源码 `c25be4c`，发行页正文与用户确认的 Markdown 一致。Gitee 使用 `ZAI` 持久会话上传。
+- 两平台匿名下载的 APK 均为 5,724,816 字节，SHA-256 为 `391439640a15e8c3edae4ea5e4f08290fabed927ae31bc6504b0741847af39f4`。GitHub 直连下载超时后，通过公开附件 API 取得逐段响应，重组并核验完整文件。Gitee 整包下载通过。
+- 发行附件 `update.json` 均为 1,628 字节，SHA-256 为 `2d9c6bbd4eed48ceac5f1111862e202748102ca31d49146779e5708087b8daae`，与主分支同步的清单逐字节一致。[OTA 记录](ota-update.md)
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.5.0) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.5.0)
+
 ## 2026-12-22 20:16 - 准备 TVBox v1.5.0 发布
 
 - 合入远端 `main` 的 #19、#21，保留沉浸主题及缓存变更。`app/build.gradle.kts`、`README.md` 同步到 1.5.0（10500），`CHANGELOG.md` 收录用户确认的简介，清单在公开发行附件核验后生效。
