@@ -31,8 +31,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,6 +69,8 @@ import com.tvbox.app.domain.DoubanHotItem
 import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.TvScreen
+import com.tvbox.app.ui.SettingsActionButton
+import com.tvbox.app.ui.requestPlayerControlFocus
 import com.tvbox.app.ui.theme.LocalTvLayout
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
@@ -607,13 +611,13 @@ fun HistoryItemCard(
     item: WatchHistoryItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onLongPress: (() -> Unit)? = null,
+    onDelete: ((Boolean) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(8.dp)
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
-            .then(onLongPress?.let { Modifier.historyLongPressToDelete(it) } ?: Modifier)
+            .then(onDelete?.let { Modifier.historyDeleteActions(it) } ?: Modifier)
             .tvFocusScale(shape = shape)
             .clip(shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -681,10 +685,15 @@ fun HistoryItemCard(
     }
 }
 
-internal fun Modifier.historyLongPressToDelete(onLongPress: () -> Unit): Modifier = composed {
+internal fun Modifier.historyDeleteActions(onDelete: (Boolean) -> Unit): Modifier = composed {
     var longPressTriggered by remember { mutableStateOf(false) }
     onPreviewKeyEvent { event ->
-        val keyCode = event.nativeKeyEvent.keyCode
+        val native = event.nativeKeyEvent
+        val keyCode = native.keyCode
+        if (keyCode == AndroidKeyEvent.KEYCODE_MENU) {
+            if (event.type == KeyEventType.KeyUp && !native.isCanceled) onDelete(false)
+            return@onPreviewKeyEvent true
+        }
         if (
             keyCode != AndroidKeyEvent.KEYCODE_DPAD_CENTER &&
             keyCode != AndroidKeyEvent.KEYCODE_ENTER &&
@@ -694,12 +703,15 @@ internal fun Modifier.historyLongPressToDelete(onLongPress: () -> Unit): Modifie
         }
         when (event.type) {
             KeyEventType.KeyDown -> {
-                if (event.nativeKeyEvent.repeatCount > 0 && !longPressTriggered) {
-                    longPressTriggered = true
-                    onLongPress()
-                    true
+                if (native.repeatCount == 0) {
+                    longPressTriggered = false
+                    false
                 } else {
-                    longPressTriggered
+                    if (!longPressTriggered) {
+                        longPressTriggered = true
+                        onDelete(true)
+                    }
+                    true
                 }
             }
             KeyEventType.KeyUp -> {
@@ -712,28 +724,75 @@ internal fun Modifier.historyLongPressToDelete(onLongPress: () -> Unit): Modifie
     }
 }
 
+internal data class HistoryDeleteRequest(val item: WatchHistoryItem, val heldOk: Boolean)
+
+internal data class HistoryDeleteFocus(
+    val item: WatchHistoryItem,
+    val index: Int,
+    val waitForRemoval: Boolean = true,
+)
+
+internal fun WatchHistoryItem.historyKey(): String = "$apiLineId:$movieId"
+
 @Composable
 internal fun DeleteHistoryDialog(
-    item: WatchHistoryItem?,
+    request: HistoryDeleteRequest?,
     onDismiss: () -> Unit,
     onDelete: (WatchHistoryItem) -> Unit,
 ) {
-    if (item == null) return
+    if (request == null) return
+    HistoryConfirmDialog(
+        title = "删除观看记录",
+        message = "确定删除《${request.item.movieName}》的观看记录吗？",
+        confirmText = "删除",
+        onConfirm = { onDelete(request.item) },
+        onDismiss = onDismiss,
+        swallowHeldOk = request.heldOk,
+    )
+}
+
+@Composable
+internal fun HistoryConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    swallowHeldOk: Boolean = false,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    var armed by remember { mutableStateOf(!swallowHeldOk) }
+    val holdGuard = Modifier.onPreviewKeyEvent { event ->
+        val code = event.nativeKeyEvent.keyCode
+        val isOk = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+            code == AndroidKeyEvent.KEYCODE_ENTER ||
+            code == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+        if (armed || !isOk) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            armed = true
+            return@onPreviewKeyEvent false
+        }
+        if (event.type == KeyEventType.KeyUp) armed = true
+        true
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("删除观看记录") },
-        text = { Text("确定删除《${item.movieName}》的观看记录吗？") },
+        title = { Text(title) },
+        text = { Text(message) },
         confirmButton = {
-            Button(onClick = { onDelete(item) }) {
-                Text("删除")
-            }
+            SettingsActionButton(text = confirmText, onClick = onConfirm, modifier = holdGuard)
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
+            SettingsActionButton(
+                text = "取消",
+                onClick = onDismiss,
+                modifier = Modifier.focusRequester(cancelFocus).then(holdGuard),
+            )
         },
     )
+    LaunchedEffect(Unit) {
+        cancelFocus.requestPlayerControlFocus()
+    }
 }
 
 @Composable

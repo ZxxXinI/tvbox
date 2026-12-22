@@ -24,6 +24,13 @@ internal class ReturnFocus(
         }
     }
     fun request(key: String): Boolean = runCatching { requesters[key]?.requestFocus() ?: false }.getOrDefault(false)
+
+    suspend fun requestAfterLayout(key: String) {
+        repeat(12) {
+            withFrameNanos { }
+            if (request(key)) return
+        }
+    }
 }
 
 @Composable

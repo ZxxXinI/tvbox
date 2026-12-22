@@ -137,9 +137,11 @@ class MainActivity : ComponentActivity() {
             current.homeSourcePicker == null && !current.updateDialogVisible
         ) {
             val action: (() -> Unit)? = when (event.keyCode) {
-                KeyEvent.KEYCODE_MENU -> ({
-                    viewModel.setImmersiveHomeNavigationVisible(!current.immersiveHomeNavigationVisible)
-                })
+                KeyEvent.KEYCODE_MENU -> {
+                    // The focused continue-watching card may consume Menu for history deletion.
+                    if (super.dispatchKeyEvent(event)) return true
+                    ({ viewModel.setImmersiveHomeNavigationVisible(!current.immersiveHomeNavigationVisible) })
+                }
                 KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> viewModel::openHistory
                 KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> viewModel::openSearch
                 KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> viewModel::openAiRecommend

@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
@@ -52,10 +53,12 @@ import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.DoubanHotItem
 import com.tvbox.app.domain.HomeCatalogKind
 import com.tvbox.app.domain.Movie
-import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.domain.continueWatching
 import com.tvbox.app.domain.homeCatalogKind
 import com.tvbox.app.ui.components.DeleteHistoryDialog
+import com.tvbox.app.ui.components.HistoryDeleteFocus
+import com.tvbox.app.ui.components.HistoryDeleteRequest
+import com.tvbox.app.ui.components.historyKey
 import com.tvbox.app.ui.theme.TvDimens
 import com.tvbox.app.ui.theme.TvLayout
 import kotlinx.coroutines.CancellationException
@@ -212,7 +215,8 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         state.movies.filter { it.typeName in movieTypes || it.typeId in filmCategories.allIds }
     }.take(5).map { it.shelfCard(actions) }
     val recent = state.historyItems.continueWatching()
-    var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    var deleteHistoryItem by remember { mutableStateOf<HistoryDeleteRequest?>(null) }
+    var historyDeleteFocus by remember { mutableStateOf<HistoryDeleteFocus?>(null) }
     val listState = rememberLazyListState()
     val focus = rememberReturnFocus()
     val initialKey = remember { focus.lastKey }
@@ -222,19 +226,43 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val navigationFocus = remember { FocusRequester() }
     var navigationWasVisible by remember { mutableStateOf(false) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val overlay = navigationVisible || state.homeSourcePicker != null || state.updateDialogVisible
+    val overlay = navigationVisible || state.homeSourcePicker != null || state.updateDialogVisible || deleteHistoryItem != null
     val currentHeroIndex = heroIndex.coerceIn(0, recommendations.lastIndex.coerceAtLeast(0))
     val heroVisible = listState.firstVisibleItemIndex == 0
     val heroKeys = recommendations.map { "hero:${it.item.key}" }
     val recentKeys = recent.map { "continue:${it.apiLineId}:${it.movieId}" }
     DeleteHistoryDialog(
-        item = deleteHistoryItem,
-        onDismiss = { deleteHistoryItem = null },
+        request = deleteHistoryItem,
+        onDismiss = {
+            deleteHistoryItem?.item?.let { item ->
+                val index = recent.indexOfFirst { it.historyKey() == item.historyKey() }
+                historyDeleteFocus = HistoryDeleteFocus(item, index.coerceAtLeast(0), waitForRemoval = false)
+            }
+            deleteHistoryItem = null
+        },
         onDelete = {
+            val index = recent.indexOfFirst { item -> item.historyKey() == it.historyKey() }
+            historyDeleteFocus = HistoryDeleteFocus(it, index.coerceAtLeast(0))
             deleteHistoryItem = null
             actions.deleteHistoryItem(it)
         },
     )
+    LaunchedEffect(historyDeleteFocus, state.historyItems, heroKeys) {
+        val pending = historyDeleteFocus ?: return@LaunchedEffect
+        if (pending.waitForRemoval && state.historyItems.any { it.historyKey() == pending.item.historyKey() }) return@LaunchedEffect
+        if (recent.isNotEmpty()) {
+            val index = recent.indexOfFirst { it.historyKey() == pending.item.historyKey() }
+                .takeIf { it >= 0 } ?: pending.index.coerceAtMost(recent.lastIndex)
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == 1 }) listState.scrollToItem(1)
+            focus.requestAfterLayout(recentKeys[index])
+        } else {
+            listState.scrollToItem(0)
+            val target = heroKeys.getOrNull(currentHeroIndex)
+            if (target != null) focus.requestAfterLayout(target)
+            else actions.setImmersiveHomeNavigationVisible(true)
+        }
+        historyDeleteFocus = null
+    }
     BackHandler(enabled = navigationVisible) {
         actions.setImmersiveHomeNavigationVisible(false)
     }
@@ -301,7 +329,18 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(ImmersiveBackground)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(ImmersiveBackground).onKeyEvent { event ->
+            if (event.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_MENU) {
+                false
+            } else {
+                if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) {
+                    actions.setImmersiveHomeNavigationVisible(!navigationVisible)
+                }
+                true
+            }
+        },
+    ) {
         val columns = immersiveColumns(maxWidth)
         val heroHeight = maxHeight
         LazyColumn(
@@ -339,7 +378,7 @@ internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                         focus.mark("continue:${it.apiLineId}:${it.movieId}", 1)
                         actions.resumeHistory(it, TvScreen.Home)
                     },
-                    onDelete = { deleteHistoryItem = it },
+                    onDelete = { history, heldOk -> deleteHistoryItem = HistoryDeleteRequest(history, heldOk) },
                 )
             }
             itemsIndexed(shelves, key = { _, shelf -> shelf.shelf.name }) { index, shelf ->

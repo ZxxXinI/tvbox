@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -87,6 +88,10 @@ import com.tvbox.app.ui.components.AppNavigationRail
 import com.tvbox.app.ui.components.CategoryPill
 import com.tvbox.app.ui.components.DoubanHotPosterCard
 import com.tvbox.app.ui.components.DeleteHistoryDialog
+import com.tvbox.app.ui.components.HistoryConfirmDialog
+import com.tvbox.app.ui.components.HistoryDeleteFocus
+import com.tvbox.app.ui.components.HistoryDeleteRequest
+import com.tvbox.app.ui.components.historyKey
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.HistoryItemCard
 import com.tvbox.app.ui.components.LoadingState
@@ -402,7 +407,8 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
     var forceNavigationVisible by remember { mutableStateOf(false) }
     var movingToNavigation by remember { mutableStateOf(false) }
     var navigationUpHeld by remember { mutableStateOf(false) }
-    var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    var deleteHistoryItem by remember { mutableStateOf<HistoryDeleteRequest?>(null) }
+    var historyDeleteFocus by remember { mutableStateOf<HistoryDeleteFocus?>(null) }
     val movieGridState = rememberLazyGridState()
     val homeFocus = rememberReturnFocus()
     val homeTopContentVisible by remember {
@@ -410,9 +416,17 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
     }
     val showHomeTopContent = forceNavigationVisible || homeTopContentVisible || state.homeLoading || state.homeError != null
     DeleteHistoryDialog(
-        item = deleteHistoryItem,
-        onDismiss = { deleteHistoryItem = null },
+        request = deleteHistoryItem,
+        onDismiss = {
+            deleteHistoryItem?.item?.let { item ->
+                val index = state.historyItems.continueWatching().indexOfFirst { it.historyKey() == item.historyKey() }
+                historyDeleteFocus = HistoryDeleteFocus(item, index.coerceAtLeast(0), waitForRemoval = false)
+            }
+            deleteHistoryItem = null
+        },
         onDelete = {
+            val index = state.historyItems.continueWatching().indexOfFirst { item -> item.historyKey() == it.historyKey() }
+            historyDeleteFocus = HistoryDeleteFocus(it, index.coerceAtLeast(0))
             deleteHistoryItem = null
             actions.deleteHistoryItem(it)
         },
@@ -519,7 +533,10 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
             onRetryHome = { actions.refreshHome(forceRefresh = true) },
             focus = homeFocus,
             onContinue = { actions.resumeHistory(it, TvScreen.Home) },
-            onDeleteHistory = { deleteHistoryItem = it },
+            onDeleteHistory = { history, heldOk -> deleteHistoryItem = HistoryDeleteRequest(history, heldOk) },
+            historyDeleteFocus = historyDeleteFocus,
+            onHistoryFocusRestored = { historyDeleteFocus = null },
+            onEmptyHistoryFocus = { allCategoryFocusRequester.requestPlayerControlFocus() },
             onMoveToNavigation = {
                 navigationUpHeld = true
                 forceNavigationVisible = true
@@ -637,38 +654,53 @@ private fun HistoryScreen(
 ) {
     PageSurface { padding ->
         var confirmClearHistory by remember { mutableStateOf(false) }
-        var deleteHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+        var deleteHistoryItem by remember { mutableStateOf<HistoryDeleteRequest?>(null) }
+        var focusAfterDelete by remember { mutableStateOf<HistoryDeleteFocus?>(null) }
         val historyGrid = rememberLazyGridState()
         val historyFocus = rememberReturnFocus()
+        val backFocus = remember { FocusRequester() }
         RestoreGridFocus(historyFocus, historyGrid, state.historyItems.mapIndexed { index, item -> "${item.apiLineId}:${item.movieId}" to index })
         DeleteHistoryDialog(
-            item = deleteHistoryItem,
-            onDismiss = { deleteHistoryItem = null },
+            request = deleteHistoryItem,
+            onDismiss = {
+                deleteHistoryItem?.item?.let { item ->
+                    val index = state.historyItems.indexOfFirst { it.historyKey() == item.historyKey() }
+                    focusAfterDelete = HistoryDeleteFocus(item, index.coerceAtLeast(0), waitForRemoval = false)
+                }
+                deleteHistoryItem = null
+            },
             onDelete = {
+                val index = state.historyItems.indexOfFirst { item -> item.historyKey() == it.historyKey() }
+                focusAfterDelete = HistoryDeleteFocus(it, index.coerceAtLeast(0))
                 deleteHistoryItem = null
                 actions.deleteHistoryItem(it)
             },
         )
+        LaunchedEffect(state.historyItems, focusAfterDelete) {
+            val pending = focusAfterDelete ?: return@LaunchedEffect
+            if (pending.waitForRemoval && state.historyItems.any { it.historyKey() == pending.item.historyKey() }) return@LaunchedEffect
+            if (state.historyItems.isEmpty()) {
+                historyFocus.reset()
+                backFocus.requestPlayerControlFocus()
+            } else {
+                val index = state.historyItems.indexOfFirst { it.historyKey() == pending.item.historyKey() }
+                    .takeIf { it >= 0 } ?: pending.index.coerceAtMost(state.historyItems.lastIndex)
+                val key = state.historyItems[index].historyKey()
+                if (historyGrid.layoutInfo.visibleItemsInfo.none { it.index == index }) historyGrid.scrollToItem(index)
+                historyFocus.requestAfterLayout(key)
+            }
+            focusAfterDelete = null
+        }
         if (confirmClearHistory) {
-            AlertDialog(
-                onDismissRequest = { confirmClearHistory = false },
-                title = { Text("清空历史") },
-                text = { Text("确定要清空全部观看历史吗？清空后无法从历史页继续播放。") },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            confirmClearHistory = false
-                            actions.clearHistory()
-                        },
-                    ) {
-                        Text("清空")
-                    }
+            HistoryConfirmDialog(
+                title = "清空历史",
+                message = "确定要清空全部观看历史吗？清空后无法从历史页继续播放。",
+                confirmText = "清空",
+                onConfirm = {
+                    confirmClearHistory = false
+                    actions.clearHistory()
                 },
-                dismissButton = {
-                    TextButton(onClick = { confirmClearHistory = false }) {
-                        Text("取消")
-                    }
-                },
+                onDismiss = { confirmClearHistory = false },
             )
         }
         Column(
@@ -687,7 +719,7 @@ private fun HistoryScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "观看记录：继续上次的线路、集数和播放进度",
+                        text = "观看记录：继续上次的线路、集数和播放进度；长按确认键或按菜单键可删除单条",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -698,7 +730,7 @@ private fun HistoryScreen(
                     ) {
                         Text("清空历史")
                     }
-                    Button(onClick = actions::goBack) {
+                    Button(onClick = actions::goBack, modifier = Modifier.focusRequester(backFocus)) {
                         Text("返回")
                     }
                 }
@@ -729,7 +761,7 @@ private fun HistoryScreen(
                         HistoryItemCard(item = item, onClick = {
                             historyFocus.mark("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item))
                             actions.resumeHistory(item, TvScreen.History)
-                        }, onLongPress = { deleteHistoryItem = item },
+                        }, onDelete = { heldOk -> deleteHistoryItem = HistoryDeleteRequest(item, heldOk) },
                             modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)))
                     }
                 }
@@ -992,7 +1024,10 @@ private fun MovieGrid(
     contentWidth: Dp,
     focus: ReturnFocus,
     onContinue: (com.tvbox.app.domain.WatchHistoryItem) -> Unit,
-    onDeleteHistory: (com.tvbox.app.domain.WatchHistoryItem) -> Unit,
+    onDeleteHistory: (WatchHistoryItem, Boolean) -> Unit,
+    historyDeleteFocus: HistoryDeleteFocus?,
+    onHistoryFocusRestored: () -> Unit,
+    onEmptyHistoryFocus: suspend () -> Unit,
     onMoveToNavigation: () -> Unit,
     onContentFocused: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1009,6 +1044,7 @@ private fun MovieGrid(
         loadMoreFocused = false
     }
     val recent = state.historyItems.continueWatching()
+    val resumeRowState = rememberLazyListState()
     val feedUnavailable = state.homeLoading || state.homeError != null
     val defaultHome = state.appSettings.theme == TvTheme.Default
     val showFeedTitle = defaultHome && !feedUnavailable && state.homeItemCount > 0
@@ -1024,6 +1060,29 @@ private fun MovieGrid(
         if (state.isShowingDoubanHot) state.doubanHotMovies.mapIndexed { index, item -> "douban:${item.doubanId}" to index + itemOffset }
         else state.movies.mapIndexed { index, movie -> "${movie.apiLineId}:${movie.id}" to index + itemOffset }
     RestoreGridFocus(focus, gridState, focusItems)
+    LaunchedEffect(historyDeleteFocus, state.historyItems, focusItems) {
+        val pending = historyDeleteFocus ?: return@LaunchedEffect
+        if (pending.waitForRemoval && state.historyItems.any { it.historyKey() == pending.item.historyKey() }) return@LaunchedEffect
+        if (recent.isNotEmpty()) {
+            val index = recent.indexOfFirst { it.historyKey() == pending.item.historyKey() }
+                .takeIf { it >= 0 } ?: pending.index.coerceAtMost(recent.lastIndex)
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) gridState.scrollToItem(0)
+            withFrameNanos { }
+            if (resumeRowState.layoutInfo.visibleItemsInfo.none { it.index == index }) resumeRowState.scrollToItem(index)
+            focus.requestAfterLayout("continue:${recent[index].historyKey()}")
+        } else {
+            val target = focusItems.firstOrNull()
+            if (target != null && !feedUnavailable) {
+                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == target.second }) gridState.scrollToItem(target.second)
+                focus.requestAfterLayout(target.first)
+            } else {
+                focus.reset()
+                gridState.scrollToItem(0)
+                onEmptyHistoryFocus()
+            }
+        }
+        onHistoryFocusRestored()
+    }
     fun posterFocusModifier(key: String, index: Int): Modifier {
         val modifier = focus.modifier(key, index + itemOffset)
             .onFocusChanged { if (it.hasFocus) onContentFocused() }
@@ -1067,6 +1126,7 @@ private fun MovieGrid(
                         else Text("继续观看", style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(if (defaultHome) 10.dp else 8.dp))
                         LazyRow(
+                            state = resumeRowState,
                             horizontalArrangement = Arrangement.spacedBy(resumeGap),
                             modifier = Modifier.homeNavigationUp(enabled = { true }, onMoveToNavigation).focusGroup(),
                         ) {
@@ -1082,14 +1142,14 @@ private fun MovieGrid(
                                     DefaultHomeResumeCard(
                                         item = history,
                                         onClick = open,
-                                        onLongPress = { onDeleteHistory(history) },
+                                        onDelete = { heldOk -> onDeleteHistory(history, heldOk) },
                                         modifier = cardModifier,
                                     )
                                 } else {
                                     HistoryItemCard(
                                         item = history,
                                         onClick = open,
-                                        onLongPress = { onDeleteHistory(history) },
+                                        onDelete = { heldOk -> onDeleteHistory(history, heldOk) },
                                         modifier = cardModifier,
                                     )
                                 }

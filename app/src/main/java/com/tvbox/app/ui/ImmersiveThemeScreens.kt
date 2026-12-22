@@ -56,7 +56,7 @@ import coil.compose.AsyncImage
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.components.formatPlaybackPosition
-import com.tvbox.app.ui.components.historyLongPressToDelete
+import com.tvbox.app.ui.components.historyDeleteActions
 import com.tvbox.app.ui.components.rememberDoubanPosterRequest
 import com.tvbox.app.ui.theme.TvDimens
 
@@ -276,7 +276,7 @@ internal fun ImmersiveContinueSection(
     items: List<WatchHistoryItem>,
     focusModifier: (Int) -> Modifier,
     onOpen: (WatchHistoryItem) -> Unit,
-    onDelete: (WatchHistoryItem) -> Unit,
+    onDelete: (WatchHistoryItem, Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier.padding(horizontal = TvDimens.PageHorizontalPadding, vertical = 18.dp),
@@ -292,7 +292,7 @@ internal fun ImmersiveContinueSection(
                     ImmersiveContinueCard(
                         item = item,
                         onClick = { onOpen(item) },
-                        onLongPress = { onDelete(item) },
+                        onDelete = { heldOk -> onDelete(item, heldOk) },
                         modifier = focusModifier(index),
                     )
                 }
@@ -305,14 +305,14 @@ internal fun ImmersiveContinueSection(
 private fun ImmersiveContinueCard(
     item: WatchHistoryItem,
     onClick: () -> Unit,
-    onLongPress: () -> Unit,
+    onDelete: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val shape = RoundedCornerShape(11.dp)
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
-            .historyLongPressToDelete(onLongPress)
+            .historyDeleteActions(onDelete)
             .width(218.dp)
             .border(
                 width = if (focused) 3.dp else 1.dp,
