@@ -1,5 +1,12 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-25 22:27 - TVBox v1.5.1 双平台正式发行
+
+- GitHub/Gitee 标签 `v1.5.1` 指向同一源码 `7285690`；Gitee 使用 `ZAI` Edge 会话上传附件。两平台主分支保留各自历史、文件树一致。
+- 匿名取得的两个安装包均为 5,790,352 字节，SHA-256 为 `1f00b7dc94b66133ec4342b7f7408acb31b042aa562b5c7420f31417b9c44d2a`。GitHub 通过公开附件 API 分段取得完整字节，Gitee 校验完整附件。
+- 两平台 `update.json` 发行附件 SHA-256 为 `30f65257698dfa9cbe1b8ef8768af8a9466d600232f0c7f1ca4e43b1147e012b`。以相同字节同步主分支非强制 OTA。
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.5.1) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.5.1)
+
 ## 2026-12-25 22:17 - TVBox v1.5.1 正式候选包
 
 - `app/build.gradle.kts`、`README.md` 和 `CHANGELOG.md` 更新至 1.5.1（10501）。保留 README 原先的未提交修改；未暂存任何独立旧 Android 工程或无关产物。
