@@ -38,6 +38,8 @@ import com.tvbox.app.data.LocalTvSourceFileReader
 import com.tvbox.app.data.DefaultDoubanHotRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.homePageCache
+import com.tvbox.app.data.DefaultLiveRepository
+import com.tvbox.app.data.createTvSubscriptionCache
 import com.tvbox.app.data.SharedAppSettingsRepository
 import com.tvbox.app.data.SharedDoubanHotCache
 import com.tvbox.app.data.SharedHistoryRepository
@@ -175,9 +177,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.syncVideoSources()
+        viewModel.setTvSubscriptionRefreshForeground(true)
     }
 
     override fun onPause() {
+        viewModel.setTvSubscriptionRefreshForeground(false)
         searchMenuShortcut.reset()
         super.onPause()
     }
@@ -490,6 +494,7 @@ private class TvBoxViewModelFactory(
             videoSourceCatalogRepository = videoSourceCatalogRepository(activity.applicationContext),
             appSettingsRepository = SharedAppSettingsRepository(activity.applicationContext),
             playbackHealthRepository = SharedPlaybackHealthRepository(activity.applicationContext),
+            liveRepository = DefaultLiveRepository(subscriptionCache = createTvSubscriptionCache(activity.applicationContext)),
             liveLinePreferences = LiveLinePreferences(activity.applicationContext),
             historyRepository = SharedHistoryRepository(activity.applicationContext),
             platformLiveFavoritesRepository = SharedPlatformLiveFavoritesRepository(activity.applicationContext),

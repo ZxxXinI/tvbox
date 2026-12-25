@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -623,6 +625,42 @@ class MovieRepositoryTest {
         episodeUrl = "https://primary.test/3", positionMs = 5_000, durationMs = 10_000,
         updatedAtEpochMs = 1, movieYear = "2026",
     )
+
+    @Test
+    fun disablingDefaultsRemovesThemFromSearchAndResumeUntilReenabled() = runBlocking {
+        val builtIn = line("built_in")
+        val user = line("user_only")
+        val item = resumeRecord().copy(apiLineId = builtIn.id, apiLineName = builtIn.name)
+        val searched = ConcurrentLinkedQueue<String>()
+        val repo = repository(listOf(builtIn), mapOf(
+            builtIn.baseUrls.single() to fakeApi { _, _, _, keyword, _, _ ->
+                if (keyword == null) response(vod(1, "默认影片"))
+                else {
+                    searched += "default"
+                    response(vod(2, "默认结果"))
+                }
+            },
+            user.baseUrls.single() to fakeApi { _, _, _, keyword, _, _ ->
+                if (keyword == null) response(vod(3, "用户影片"))
+                else {
+                    searched += "custom"
+                    response(vod(4, "用户结果"))
+                }
+            },
+        ))
+        repo.updateCustomApiLines(listOf(user))
+        repo.setDefaultApiLinesEnabled(false)
+        assertEquals(listOf(user), repo.apiLines)
+        assertEquals("用户影片", repo.probeHomeCatalog(user.id).movies.single().name)
+        assertTrue(runCatching { repo.getMovies(builtIn.id, 1) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals("用户结果", repo.searchProgressively(user.id, 1, "影片", false).last().movies.single().name)
+        assertEquals(listOf("custom"), searched.toList())
+        assertTrue(repo.findResumeSources(item).toList().isEmpty())
+        repo.setDefaultApiLinesEnabled(true)
+        assertEquals(listOf(builtIn, user), repo.apiLines)
+        assertEquals("默认结果", repo.searchProgressively(builtIn.id, 1, "影片", false).last().movies.first().name)
+        assertEquals("默认影片", repo.probeHomeCatalog(builtIn.id).movies.single().name)
+    }
 
     @Test
     fun replacingDefaultsKeepsCustomSourcesAndDoesNotReuseOldCatalogCache() = runBlocking {

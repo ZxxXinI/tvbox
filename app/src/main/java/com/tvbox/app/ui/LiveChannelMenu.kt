@@ -84,12 +84,11 @@ internal fun LiveChannelMenu(
 ) {
     val catalog = state.liveCatalog
     val channels = catalog.channelsFor(sourceId)
-    val playing = state.liveChannels.getOrNull(state.liveChannelIndex)
-    val playingInScope = when {
-        state.liveSourceId == sourceId -> playing
-        playing != null && (sourceId == null || catalog.sources.size == 1) ->
-            channels.firstOrNull { it.groupName == playing.groupName && it.name == playing.name }
-        else -> null
+    val playing = state.livePlayingChannel
+    val playingInScope = playing?.takeIf {
+        state.liveSourceId == sourceId || sourceId == null || catalog.sources.size == 1
+    }?.let { current ->
+        channels.firstOrNull { it.menuKey() == current.menuKey() }
     }
     val canSwitchSource = catalog.sources.size > 1
     val pickerOpen = sourcePickerVisible && canSwitchSource
@@ -142,11 +141,16 @@ internal fun LiveChannelMenu(
                 onClose?.let { ControlButton("关闭", it) }
             }
             if (!pickerOpen) {
-                ControlButton(
-                    "播放信息", onPlaybackInfo,
-                    Modifier.align(Alignment.End).padding(bottom = 6.dp).focusRequester(infoFocus)
-                        .focusProperties { up = if (canSwitchSource) sourceFocus else FocusRequester.Cancel },
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                ) {
+                    ControlButton(
+                        "播放信息", onPlaybackInfo,
+                        Modifier.focusRequester(infoFocus)
+                            .focusProperties { up = if (canSwitchSource) sourceFocus else FocusRequester.Cancel },
+                    )
+                }
             }
             HorizontalDivider(color = channelMenuLine)
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -202,8 +206,8 @@ private fun LiveGroupedChannels(
     val group = groups.getOrNull(groupIndex)
     val visible = remember(channels, group) { group?.let { name -> channels.filter { it.groupName == name } } ?: channels }
     val playingIndex = visible.indexOfFirst { it.number == playing?.number }.coerceAtLeast(0)
-    var lastFocusedChannel by remember(group) { mutableStateOf<Int?>(null) }
-    val channelIndex = visible.indexOfFirst { it.number == lastFocusedChannel }.takeIf { it >= 0 } ?: playingIndex
+    var lastFocusedChannel by remember(group) { mutableStateOf<String?>(null) }
+    val channelIndex = visible.indexOfFirst { it.menuKey() == lastFocusedChannel }.takeIf { it >= 0 } ?: playingIndex
     val groupFocus = remember { FocusRequester() }
     val channelFocus = remember { FocusRequester() }
     val groupList = rememberLazyListState(initialFirstVisibleItemIndex = groupIndex)
@@ -263,14 +267,14 @@ private fun LiveGroupedChannels(
                     ).focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    itemsIndexed(visible, key = { _, channel -> channel.number }) { index, channel ->
+                    itemsIndexed(visible, key = { _, channel -> channel.menuKey() }) { index, channel ->
                         LiveMenuRow(
                             name = channel.name,
                             selected = channel.number == playing?.number,
                             enabled = !pickerOpen,
                             number = channel.number,
                             onClick = { onChannelSelected(channel) },
-                            onFocused = { lastFocusedChannel = channel.number },
+                            onFocused = { lastFocusedChannel = channel.menuKey() },
                             modifier = (if (index == channelIndex) Modifier.focusRequester(channelFocus) else Modifier)
                                 .liveMenuBoundary(index, visible.lastIndex, sourceFocus),
                         )
@@ -280,6 +284,8 @@ private fun LiveGroupedChannels(
         }
     }
 }
+
+private fun LiveChannel.menuKey(): String = "${groupName.length}:$groupName$name"
 
 @Composable
 private fun LiveChannelColumnLabel(text: String) {

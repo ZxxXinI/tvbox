@@ -40,6 +40,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
                 ?: AppSettings().homeApiLineId,
             homeSourcePromptHandled = prefs.getBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, false),
             customVideoApiLines = readCustomVideoApiLines(),
+            useDefaultVideoSources = prefs.getBoolean(KEY_USE_DEFAULT_VIDEO_SOURCES, true),
             showDoubanHot = prefs.getBoolean(KEY_SHOW_DOUBAN_HOT, true),
             theme = TvTheme.fromStorageKey(prefs.getString(KEY_THEME, TvTheme.Default.storageKey)),
             fontScale = TvFontScale.fromStorageKey(prefs.getString(KEY_FONT_SCALE, TvFontScale.Normal.storageKey)),
@@ -78,6 +79,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
             .putString(KEY_HOME_API_LINE_ID, settings.homeApiLineId)
             .putBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, settings.homeSourcePromptHandled)
             .putString(KEY_CUSTOM_VIDEO_API_LINES, json.encodeToString(settings.customVideoApiLines))
+            .putBoolean(KEY_USE_DEFAULT_VIDEO_SOURCES, settings.useDefaultVideoSources)
             .putBoolean(KEY_SHOW_DOUBAN_HOT, settings.showDoubanHot)
             .putString(KEY_THEME, settings.theme.storageKey)
             .putString(KEY_FONT_SCALE, settings.fontScale.storageKey)
@@ -128,6 +130,7 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
         const val KEY_HOME_API_LINE_ID = "home_api_line_id"
         const val KEY_HOME_SOURCE_PROMPT_HANDLED = "home_source_prompt_handled"
         const val KEY_CUSTOM_VIDEO_API_LINES = "custom_video_api_lines"
+        const val KEY_USE_DEFAULT_VIDEO_SOURCES = "use_default_video_sources"
         const val KEY_SHOW_DOUBAN_HOT = "show_douban_hot"
         const val KEY_THEME = "theme"
         const val KEY_FONT_SCALE = "font_scale"

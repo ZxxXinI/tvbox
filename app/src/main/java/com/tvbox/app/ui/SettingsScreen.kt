@@ -45,7 +45,7 @@ import com.tvbox.app.ui.components.PageSurface
 private const val OPEN_SOURCE_PROJECT_URL = "https://github.com/ZxxXinI/tvbox"
 
 private enum class SettingsEditor {
-    Device, Theme, Font, Intro, PlaybackBuffer, Decoder, Statistics, ClearStatistics, Provider,
+    Device, Theme, Font, Intro, PlaybackBuffer, Decoder, Statistics, ClearStatistics, Provider, VideoSources,
 }
 
 @Composable
@@ -58,6 +58,16 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val homeSourceFocus = remember { FocusRequester() }
     val aiProviderFocus = remember { FocusRequester() }
     val tvSourcesFocus = remember { FocusRequester() }
+    val videoSourcesFocus = remember { FocusRequester() }
+    var videoSourcesOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(editor == SettingsEditor.VideoSources) {
+        if (editor == SettingsEditor.VideoSources) {
+            videoSourcesOpened = true
+        } else if (videoSourcesOpened) {
+            videoSourcesOpened = false
+            videoSourcesFocus.requestPlayerControlFocus()
+        }
+    }
     LaunchedEffect(state.settingsReturnScreen) {
         if (state.settingsReturnScreen == TvScreen.AiRecommend) aiProviderFocus.requestPlayerControlFocus()
     }
@@ -70,12 +80,12 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             homeSourceFocus.requestPlayerControlFocus()
         }
     }
-    var tvSourcesOpened by remember { mutableStateOf(false) }
+    var tvEditorOpened by remember { mutableStateOf(false) }
     LaunchedEffect(state.tvSourceEditor != null) {
         if (state.tvSourceEditor != null) {
-            tvSourcesOpened = true
-        } else if (tvSourcesOpened) {
-            tvSourcesOpened = false
+            tvEditorOpened = true
+        } else if (tvEditorOpened) {
+            tvEditorOpened = false
             tvSourcesFocus.requestPlayerControlFocus()
         }
     }
@@ -103,6 +113,18 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 
     when (editor) {
+        SettingsEditor.VideoSources -> {
+            if (state.videoApiConfigDialogVisible) {
+                VideoApiConfigDialog(state, actions)
+            } else {
+                VideoSourceManager(
+                    sources = settings.customVideoApiLines,
+                    onAdd = actions::openVideoApiConfigDialog,
+                    onDelete = actions::removeCustomVideoSource,
+                    onClose = dismiss,
+                )
+            }
+        }
         SettingsEditor.Device -> {
             val detectedMode = remember(context) { context.detectDeviceMode() }
             SettingsChoices(
@@ -191,7 +213,6 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
 
     if (state.aiConfigDialogVisible) AiConfigDialog(state, actions)
-    if (state.videoApiConfigDialogVisible) VideoApiConfigDialog(state, actions)
 
     PageSurface { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -279,22 +300,34 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                 },
                 right = {
                     SettingsGroup("视频接口") {
+                        SettingsSwitchRow(
+                            "使用默认影视源",
+                            settings.useDefaultVideoSources,
+                            actions::setDefaultVideoSources,
+                            enabled = state.appSettingsLoaded,
+                        )
+                        SettingsDivider()
                         SettingsRow(
                             "首页数据源", state.preferredHomeApiLine?.name ?: "未选择",
-                            enabled = state.apiLines.isNotEmpty(),
+                            enabled = state.appSettingsLoaded && state.apiLines.isNotEmpty(),
                             modifier = Modifier.focusRequester(homeSourceFocus)
-                                .focusProperties { canFocus = state.apiLines.isNotEmpty() },
+                                .focusProperties { canFocus = state.appSettingsLoaded && state.apiLines.isNotEmpty() },
                             onClick = actions::openHomeSourcePicker,
                         )
                         SettingsDivider()
                         SettingsSwitchRow(
                             "豆瓣热播",
-                            settings.showDoubanHot,
+                            state.canShowDoubanHot,
                             actions::updateShowDoubanHot,
-                            enabled = state.appSettingsLoaded,
+                            enabled = state.appSettingsLoaded && settings.useDefaultVideoSources,
                         )
                         SettingsDivider()
-                        SettingsRow("扫码添加接口", onClick = actions::openVideoApiConfigDialog)
+                        SettingsRow(
+                            "管理自定义影视源", "${settings.customVideoApiLines.size} 个来源",
+                            enabled = state.appSettingsLoaded,
+                            modifier = Modifier.focusRequester(videoSourcesFocus),
+                            onClick = { editor = SettingsEditor.VideoSources },
+                        )
                     }
                     SettingsGroup("电视源") {
                         SettingsSwitchRow("使用 TVBox 默认源", settings.tvSources.useDefaultSources, actions::setDefaultTvSources)

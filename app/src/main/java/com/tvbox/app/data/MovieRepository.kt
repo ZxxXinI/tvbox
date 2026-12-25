@@ -46,6 +46,7 @@ data class MovieDetailUpdate(
 interface MovieRepository {
     val apiLines: List<ApiLine>
     fun updateCustomApiLines(customApiLines: List<ApiLine>)
+    fun setDefaultApiLinesEnabled(enabled: Boolean)
     fun replaceDefaultApiLines(defaultApiLines: List<ApiLine>) = Unit
     suspend fun getCategories(apiLineId: String): List<Category>
     suspend fun refreshHomeCategories(apiLineId: String): List<Category> = getCategories(apiLineId)
@@ -103,13 +104,18 @@ class DefaultMovieRepository(
 ) : MovieRepository {
     @Volatile private var customApiLines: List<ApiLine> = emptyList()
     @Volatile private var defaultApiLines: List<ApiLine> = builtInApiLines
+    @Volatile private var defaultApiLinesEnabled = true
     private val categoriesCache = TimedLruCache<List<Category>>(maxEntries = 24)
     private val moviesCache = TimedLruCache<PagedMovies>(maxEntries = 80)
     private val detailsCache = TimedLruCache<Movie>(maxEntries = 60)
     private val sourceHealth = SourceHealthTracker(nowMs)
 
     override val apiLines: List<ApiLine>
-        get() = (defaultApiLines + customApiLines).distinctBy { it.id }
+        get() = ((if (defaultApiLinesEnabled) defaultApiLines else emptyList()) + customApiLines).distinctBy { it.id }
+
+    override fun setDefaultApiLinesEnabled(enabled: Boolean) {
+        defaultApiLinesEnabled = enabled
+    }
 
     override fun replaceDefaultApiLines(defaultApiLines: List<ApiLine>) {
         if (defaultApiLines.isNotEmpty()) this.defaultApiLines = defaultApiLines.toList()

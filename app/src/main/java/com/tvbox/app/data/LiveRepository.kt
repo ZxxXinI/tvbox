@@ -1,5 +1,6 @@
 ﻿package com.tvbox.app.data
 
+import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.LiveChannel
 import com.tvbox.app.domain.LiveChannelCatalog
 import com.tvbox.app.domain.LiveChannelSource
@@ -15,7 +16,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -32,52 +35,111 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 interface LiveRepository {
     suspend fun getCatalog(settings: TvSourceSettings): LiveChannelCatalog
+    suspend fun refreshCatalog(settings: TvSourceSettings): LiveChannelCatalog = getCatalog(settings)
+    suspend fun refreshCustomSubscriptions(sources: List<CustomTvSource>): CustomTvRefresh? = null
+    suspend fun forgetCustomSubscription(id: String) {}
     suspend fun getChannels(settings: TvSourceSettings = TvSourceSettings()): List<LiveChannel> =
         getCatalog(settings).allChannels
     suspend fun getSubscription(url: String): List<LiveChannel>
 }
 
+data class CustomTvRefresh(val sources: List<LiveChannelSource>, val nextCheckInMs: Long)
+
 class DefaultLiveRepository(
     private val sourceUrls: List<String> = LIVE_SOURCE_URLS,
+    private val subscriptionCache: TvSubscriptionCache = TvSubscriptionCache.inMemory(),
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : LiveRepository {
-    override suspend fun getCatalog(settings: TvSourceSettings): LiveChannelCatalog = coroutineScope {
-        if (!settings.useDefaultSources && settings.customSources.isEmpty()) return@coroutineScope LiveChannelCatalog()
+    private val subscriptionPermits = Semaphore(4)
+    private val subscriptionLocks = Array(16) { Mutex() }
+    private val failedChecks = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val memoryCache = object : LinkedHashMap<String, CachedTvSubscription>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedTvSubscription>?): Boolean = size > 16
+    }
+
+    override suspend fun getCatalog(settings: TvSourceSettings): LiveChannelCatalog = getCatalog(settings, force = false)
+
+    override suspend fun refreshCatalog(settings: TvSourceSettings): LiveChannelCatalog = getCatalog(settings, force = true)
+
+    private suspend fun getCatalog(settings: TvSourceSettings, force: Boolean): LiveChannelCatalog = coroutineScope {
+        if (!settings.hasEnabledSources) return@coroutineScope LiveChannelCatalog()
 
         val defaults = if (settings.useDefaultSources) async { available { loadDefaultChannels() } } else null
-        val permits = Semaphore(4)
         val custom = settings.customSources.map { source ->
             async {
-                permits.withPermit {
-                    val channels = available {
-                        val channels = source.subscriptionUrl?.let { getSubscription(it) } ?: source.localChannels
-                        channels.filter { it.groupName in source.selectedGroups }
-                    }
-                    channels.takeIf { it.isNotEmpty() }?.let {
-                        LiveChannelSource(
-                            source.id,
-                            source.name,
-                            it.mapIndexed { index, channel -> channel.copy(number = index + 1) },
-                        )
-                    }
-                }
+                val channels = if (source.subscriptionUrl != null) readSubscription(source, force).channels
+                else source.localChannels.filter { it.groupName in source.selectedGroups }
+                source.toLiveChannelSource(channels)
             }
         }.awaitAll()
         val defaultSource = defaults?.await()?.takeIf { it.isNotEmpty() }
             ?.let { LiveChannelSource("tvbox-default", "TVBox 默认源", it) }
         val catalog = LiveChannelCatalog(listOfNotNull(defaultSource) + custom.filterNotNull())
         if (catalog.allChannels.isEmpty()) {
-            throw IOException(
-                if (settings.customSources.isEmpty()) "所有直播源均加载失败"
-                else "没有加载到可用条目，请检查电视源设置后重试。",
-            )
+            throw IOException("没有加载到可用频道，请检查电视源设置后重试。")
         }
         catalog
     }
+
+    override suspend fun refreshCustomSubscriptions(sources: List<CustomTvSource>): CustomTvRefresh? = coroutineScope {
+        val online = sources.filter { it.subscriptionUrl != null }
+        if (online.isEmpty()) return@coroutineScope null
+        val checked = online.map { source ->
+            async { readSubscription(source, force = false) }
+        }.awaitAll()
+        CustomTvRefresh(
+            online.zip(checked).mapNotNull { (source, snapshot) -> source.toLiveChannelSource(snapshot.channels) },
+            checked.minOf { (it.checkAtMs - nowMs()).coerceAtLeast(1) },
+        )
+    }
+
+    override suspend fun forgetCustomSubscription(id: String) = withContext(Dispatchers.IO) {
+        subscriptionLock(id).withLock {
+            failedChecks.remove(id)
+            synchronized(memoryCache) { memoryCache.remove(id) }
+            subscriptionCache.remove(id)
+        }
+    }
+
+    private suspend fun readSubscription(source: CustomTvSource, force: Boolean): SubscriptionRead =
+        withContext(Dispatchers.IO) {
+            val url = requireNotNull(source.subscriptionUrl)
+            val key = source.subscriptionConfigKey()
+            subscriptionLock(source.id).withLock {
+                val cached = (synchronized(memoryCache) { memoryCache[source.id] }
+                    ?: subscriptionCache.read(source.id))?.takeIf { it.configKey == key }
+                val now = nowMs()
+                if (!force && cached != null && now >= cached.fetchedAtMs && now - cached.fetchedAtMs < TV_SUBSCRIPTION_REFRESH_MS) {
+                    return@withLock SubscriptionRead(cached.channels, cached.fetchedAtMs + TV_SUBSCRIPTION_REFRESH_MS)
+                }
+                val failedAt = failedChecks[source.id]?.takeIf { it.first == key }?.second
+                if (!force && failedAt != null && now >= failedAt && now - failedAt < TV_SUBSCRIPTION_RETRY_MS) {
+                    return@withLock SubscriptionRead(cached?.channels.orEmpty(), failedAt + TV_SUBSCRIPTION_RETRY_MS)
+                }
+                val refreshed = subscriptionPermits.withPermit {
+                    available { getSubscription(url).filter { it.groupName in source.selectedGroups } }
+                }
+                val checkedAt = nowMs()
+                if (refreshed.isEmpty()) {
+                    failedChecks[source.id] = key to checkedAt
+                    SubscriptionRead(cached?.channels.orEmpty(), checkedAt + TV_SUBSCRIPTION_RETRY_MS)
+                } else {
+                    failedChecks.remove(source.id)
+                    val entry = CachedTvSubscription(key, checkedAt, refreshed)
+                    synchronized(memoryCache) { memoryCache[source.id] = entry }
+                    subscriptionCache.store(source.id, entry)
+                    SubscriptionRead(refreshed, checkedAt + TV_SUBSCRIPTION_REFRESH_MS)
+                }
+            }
+        }
+
+    private fun subscriptionLock(id: String) = subscriptionLocks[id.hashCode().mod(subscriptionLocks.size)]
 
     override suspend fun getSubscription(url: String): List<LiveChannel> {
         val normalized = normalizeTvSubscriptionUrl(url) ?: throw IOException("请输入有效的 HTTP(S) 订阅地址。")
@@ -100,6 +162,15 @@ class DefaultLiveRepository(
         throw IOException("所有直播源均加载失败", lastError)
     }
 }
+
+internal const val TV_SUBSCRIPTION_REFRESH_MS = 6 * 60 * 60 * 1000L
+private const val TV_SUBSCRIPTION_RETRY_MS = 5 * 60 * 1000L
+private data class SubscriptionRead(val channels: List<LiveChannel>, val checkAtMs: Long)
+
+private fun CustomTvSource.toLiveChannelSource(channels: List<LiveChannel>): LiveChannelSource? =
+    channels.takeIf { it.isNotEmpty() }?.let {
+        LiveChannelSource(id, name, it.mapIndexed { index, channel -> channel.copy(number = index + 1) })
+    }
 
 private suspend fun <T> fetchTvPlaylist(
     url: String,

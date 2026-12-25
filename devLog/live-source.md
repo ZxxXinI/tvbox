@@ -1,5 +1,27 @@
 ﻿# 直播源切换与 result.txt 解析 - 2026-08-01
 
+## 2026-12-25 22:05 - 移除网页源，自定义在线电视订阅每 6 小时刷新
+
+- `AppSettings.kt`、`SettingsScreen.kt`、`TvSourceManager.kt`、`LiveScreen.kt`、`TvBoxViewModel.kt`：移除网页源入口、开关和独立配置。旧配置字段按未知字段忽略，不影响默认源开关或已有自定义源。
+- `LiveRepository.kt`、`TvSubscriptionCache.kt`、`MainActivity.kt`：自定义在线订阅按上次成功时间计算 6 小时间隔，将成功频道表保存在应用缓存目录。前台到期刷新，回前台补查，后台暂停；失败或无可用频道时保留上次成功结果，前台约 5 分钟后重试。已选分组持续生效，手动刷新仍可立即请求。定时任务不请求默认源，不重读本地导入文件。
+- `TvBoxViewModel.kt`、`LiveScreen.kt`、`LiveChannelMenu.kt`：自动刷新不重建播放器，当前节目沿用正在播放的线路；频道面板按分组、名称保持频道身份，选台后使用新列表。首次编译发现两个频道计数引用遗漏，补回列表引用后重新构建通过。
+- 单测通过共 233 项，覆盖 6 小时时点、重建仓库读缓存、失败回退与重试、手动刷新、前后台取消及续查、当前频道被移除时不中断播放和忽略旧网页源字段。`lintVitalRelease`、签名及 16 KB 对齐校验通过；未进行设备实播或安装，未发布。
+- 测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-tv-subscription-refresh-test-release.apk`（10500），5790352 字节，SHA-256 `b9b36d4d0e52998e41315c9ed040d29f7a10e77ef3a001df2e35101cc218c7e9`。
+
+## 2026-12-25 18:36 - 网页源改为授权频道原生播放
+
+- 替换 18:09 的外部浏览器入口。`AppSettings.kt`、`SettingsScreen.kt`、`TvSourceManager.kt` 和 `TvBoxViewModel.kt` 独立保存授权频道清单及启用开关；保持默认开启，未配置时不发起网页源请求，关闭后保留配置。设置中可验证格式、选择频道分组、替换或移除清单。
+- `LiveRepository.kt` 将已启用的网页源并入 `LiveChannelCatalog`；`LiveScreen.kt`、`LiveChannelMenu.kt` 共用现有 Media3 起播、选台和换线逻辑。一条来源失败不隐藏其他已加载频道。无内置授权地址，不包含网页抓流、解密或代理代码。
+- 单元测试共 230 项通过，覆盖受控频道清单、正常频道选择、关闭时不请求、故障源隔离和未配置时保留当前频道；`lintVitalRelease`、签名 Release 和 16 KB 对齐校验通过。实际授权端点和设备播放尚未验证。
+- 本地签名测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-native-web-tv-source-test-release.apk`，版本 1.5.0（10500），5,757,584 字节，SHA-256 `8dec603aaee07e55194e49085e032988986eb5a7b74ed0a5b43de9f3ded78bc3`。未上传或发布。
+
+## 2026-12-25 18:09 - 电视网页源与央视频官网入口
+
+- `AppSettings.kt`、`SettingsScreen.kt` 和 `TvBoxViewModel.kt`：在已有电视源设置中保存「网页源」开关，旧配置缺省开启，切换不重载直播频道、不中断当前选台。
+- `LiveScreen.kt`、`LiveChannelMenu.kt` 和 `WebTvSourcesDialog.kt`：从频道面板或电视无可用直播放源的界面进入，提供央视频频道总览、CCTV-1、CCTV-5 和湖南卫视官方网页链接；仅经 Android `ACTION_VIEW` 打开网页。设备没有可用浏览器时提示。关闭后隐藏入口。
+- 2026-12-23 的后续试看报告确认部分分片有加密，不能仅凭 HLS 地址当做 Media3 直播放源。本次不移植取流、签名、解密或转发代码；不从应用服务器代理任何媒体。网页播放和权限由官网处理。
+- `:app:testDebugUnitTest` 227 项通过，含旧配置迁移、关闭后保存及不重载当前频道测试。未做设备网页起播验收或打包。
+
 ## 2026-12-22 11:05 - PR #17 无后缀 HLS 与首次加载计时
 
 - `LiveStreamTypeProbe.kt` 使用可取消的 HEAD 读取重定向或响应格式，最多 2 秒；播放器从原址发起 GET。已知格式直接起播。`LiveRecovery.kt` 和 `LivePlayback.kt` 让探测和同线路 HLS 格式回退共用首次加载预算。下一线路重新计时，播放中仍使用独立的单次缓冲设置。

@@ -28,6 +28,7 @@ internal fun PlaybackSettingsRow(
     trailingText: String = if (selected) "✓" else "",
     enabled: Boolean = true,
     inlineValue: Boolean = false,
+    valueMaxLines: Int = 1,
 ) {
     var focused by remember { mutableStateOf(false) }
     val accent = Color(0xFF7AE2BA)
@@ -56,14 +57,14 @@ internal fun PlaybackSettingsRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box(Modifier.weight(1.5f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 Text(value, color = valueColor, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = valueMaxLines, overflow = TextOverflow.Ellipsis)
             }
         } else {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, color = titleColor, style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(value, color = valueColor, style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = valueMaxLines, overflow = TextOverflow.Ellipsis)
             }
         }
         if (trailingText.isNotEmpty()) {

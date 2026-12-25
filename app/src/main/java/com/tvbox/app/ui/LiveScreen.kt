@@ -87,9 +87,9 @@ fun LiveScreen(
                 text = "正在加载直播源",
                 modifier = Modifier.padding(padding),
             )
-            state.liveError != null || state.liveChannels.isEmpty() -> LiveSourcesUnavailable(
+            state.liveError != null || state.livePlayingChannel == null -> LiveSourcesUnavailable(
                 error = state.liveError,
-                noSources = !sources.useDefaultSources && sources.customSources.isEmpty(),
+                noSources = !sources.hasEnabledSources,
                 actions = actions,
                 modifier = Modifier.padding(padding),
             )
@@ -128,8 +128,10 @@ private fun LiveSourcesUnavailable(
                 textAlign = TextAlign.Center,
             )
             Text(
-                if (noSources) "默认电视源已关闭。请导入本地频道列表，或添加订阅地址。"
-                else error ?: "请检查电视源设置后重试。",
+                when {
+                    noSources -> "请开启默认电视源，或添加自定义频道列表。"
+                    else -> error ?: "请检查电视源设置后重试。"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -162,7 +164,7 @@ private fun LivePlayerScreen(
 ) {
     KeepScreenOnWhileVisible()
     val channels = state.liveChannels
-    val currentChannel = channels[state.liveChannelIndex.coerceIn(0, channels.lastIndex)]
+    val currentChannel = requireNotNull(state.livePlayingChannel)
     val selectionId = state.liveSelectionId
     var retryId by remember { mutableIntStateOf(0) }
     var failed by remember(selectionId, retryId) { mutableStateOf(false) }

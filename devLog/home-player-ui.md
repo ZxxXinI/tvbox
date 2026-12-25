@@ -1,5 +1,49 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-12-25 21:38 - 片名联想恢复纯文字候选
+
+- `SearchScreen.kt`、`TvSearchLayout.kt` 移除候选缩略图组件；`TitleSuggestionRepository.kt`、`TvBoxViewModel.kt` 恢复只处理片名的模型，不再解析或加载联想封面。搜索结果继续使用原有海报卡片。
+- 保留点击候选后回填并发起一次正式搜索。单测覆盖忽略封面/链接字段及点击即搜；同步更新片名联想接入文档。
+- 全量 234 项单元测试、关键 Lint、Release 构建、签名与 16 KB 对齐校验通过，未安装或发布。测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-text-only-suggestions-test-release.apk`（10500），5790352 字节，SHA-256 `0228b8804244b0134b9ef8f06c95abb305a343881ea744e6c2fb063f69462f43`。
+
+## 2026-12-25 21:26 - 片名联想增加封面与点击即搜
+
+- `TitleSuggestionRepository.kt`：在片名之外读取可选 `picture_url`，仅允许爱奇艺图片 CDN 的标准 HTTP(S) 地址并统一使用 HTTPS，不采纳播放链接。抽查真实候选确认有图和无图均存在，并验证一张电视剧封面可用 HTTPS 获取（HTTP 200，JPEG）。
+- `SearchScreen.kt`、`TvSearchLayout.kt`：电视与触屏候选均在片名左侧展示小封面，缺图时仍可正常使用候选。正式搜索结果的海报和逻辑不变。
+- `TvBoxViewModel.kt`：选择当前候选时回填并调用既有正式搜索，取消旧联想，不额外请求新一轮联想；被清除的候选不能重复提交。同步更新 `docs/爱奇艺片名联想接入说明.md`。
+- `TitleSuggestionRepositoryTest.kt`、`TvBoxBrowseRecoveryTest.kt`：覆盖封面域名校验、缺图回退、点击后只提交一次正式搜索。234 项单测通过，关键 Lint、签名及 16 KB 对齐校验通过。未安装或发布。
+- 测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-title-suggestion-covers-test-release.apk`（10500），5,790,352 字节，SHA-256 `26e28fdbc3aec8a7e6f1153e5fd57acd427a6c1091ccd2d322780b3bdd0c2e72`。
+
+## 2026-12-25 21:15 - 电视搜索双栏与遥控器键盘
+
+- `SearchScreen.kt`、`TvSearchLayout.kt`：电视模式宽屏增加左侧关键词、扫码输入、光标左移、光标右移、退格、搜索及 A–Z、0–9 键盘。绿色焦点与实际文字光标相互独立。右侧放置片名联想和搜索结果，跨栏可通过遥控器方向键进入和返回。片名联想选中后只回填并聚焦搜索；手机版及小窗口复用原触屏搜索。搜索、扫码提交与影视源逻辑不变。
+- `SearchTextEditing.kt`、`SearchTextEditingTest.kt`：为光标移动、插入和逐字符删除提供独立逻辑，覆盖中文、补充字符、输入首尾和选中范围。
+- 233 项单元测试、`lintVitalRelease`、Release 构建、签名和 16 KB 对齐校验通过；未安装到设备验证遥控器实机操作。
+- 本地签名测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-tv-search-keyboard-test-release.apk`（10500），5,790,352 字节，SHA-256 `78dd93168b68b8258f76b19412d91c1ae9ad1ba78f405a978748143bce0b92ee`。未发布。
+
+## 2026-12-25 17:59 - 影视源管理入口、扫码提示与长集名
+
+- `SettingsScreen.kt`、`VideoSourceManager.kt`、`TvBoxApp.kt`：移除设置分组中的独立添加项，在「管理自定义影视源」内提供「添加影视源」。复用原扫码表单，关闭二维码后返回源管理，新打开管理页时聚焦添加入口。
+- `PhoneSearchDialog.kt`：搜索及 AI 推荐共用的按钮和弹窗标题简化为「扫码输入」；菜单键角标读取与其他页面一致的快捷键提示开关，遥控器实际按键行为不变。
+- `PlayerSettingsSidebar.kt`、`PlaybackSettingsRow.kt`：播放设置首页把当前集名独立放在「选集」下面并可换行。在选集列表按当前字体和可用宽度决定跨列，短集名继续双列，长集名独占整行并换行；保持当前集定位，原有切集逻辑不变。
+- `:app:testDebugUnitTest` 通过，225 项单元测试通过。未做设备界面验收，未生成 APK。
+
+## 2026-12-25 17:37 - 搜索页片名联想
+
+- `TitleSuggestionRepository.kt`：接入爱奇艺在线搜索建议，仅发送当前编辑的词，不发送影视源配置、观看历史或账号信息。不跟随重定向，2 秒超时，限制响应大小，仅展示去重后的最多 5 条片名。不使用接口返回的链接、海报或播放信息。
+- `SearchScreen.kt`：按确认稿在影片名称框下方对齐显示横向候选；下键进入，上键回到搜索框，选择只回填并聚焦「搜索」。候选未返回时不占位，扫码及原有结果列表保持原行为。
+- `TvBoxViewModel.kt`：输入停顿 300 毫秒才发请求；输入变化、手动搜索、扫码、暂停页面或离开时取消旧联想。正式影视搜索、选源和播放逻辑不变。
+- 单元测试 225 项全部通过，新增防抖、旧请求取消、回填后不自动搜索、接口异常回退和返回值筛选覆盖。当前网络直连接口，输入 `A` 返回《爱情公寓》等，输入 `AGZZ` 首条为《阿甘正传》。未安装到设备验收。
+- 签名 Release、关键 Lint、证书比对和 16 KB 对齐通过。测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.0-title-suggestions-test-release.apk`（10500），5,757,584 字节，SHA-256 `ee6a1fdf254b175699ef495d1eec775a4bc22e4564f01b1d8ef50b0117e102b4`。
+
+## 2026-12-25 16:06 - 默认影视源开关与自定义源删除
+
+- `AppSettings.kt`、`AppSettingsRepository.kt` 保存默认影视源开关；旧安装缺省开启。`MovieRepository.kt` 统一输出启用的接口列表，关闭后首页、测速、搜索和续播不再调用默认影视接口。
+- `SettingsScreen.kt`、`VideoSourceManager.kt` 新增「使用默认影视源」和「管理自定义影视源」；删除需二次确认，默认聚焦取消，删除后定位到相邻条目或返回。保留现有扫码添加入口，电视直播源设置不变。
+- `TvBoxViewModel.kt`、`TvBoxApp.kt`、`ImmersiveHome.kt` 更新选源、首页状态及焦点相关的加载时机。关闭默认源时暂停同步并临时隐藏豆瓣热播，保留用户原偏好。删除当前源后选用剩余接口；无源时显示添加或开启提示，并保留观看历史。
+- 16:05 首轮回归发现过早提交搜索时可能被忽略。将请求改为等本地设置读完后再执行，避免误查被禁用的默认源，同时保留首次查询。
+- `:app:testDebugUnitTest`：221 项全部通过。新增仅使用自定义源的搜索与续播测试、删除当前和最后一个接口以及重启还原测试。未做设备 UI 验收。
+
 ## 2026-12-22 18:15 - 影视浏览缓存与首页首屏落盘
 
 - `MovieRepository.kt` 延长已缓存的分类、片单、搜索结果和详情。成功记录写入时生成一次过期时间，读取时沿用该时间。空结果只在内存短留 5 分钟，测速实时请求，搜索主动重试重新请求各来源。详情资料超过原有 30 分钟的播放地址时效时先展示资料，再更新线路，继续观看仍查询当时可用的地址。

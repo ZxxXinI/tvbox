@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -26,11 +27,15 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.MAX_INTRO_SKIP_SECONDS
 import com.tvbox.app.domain.PlaySource
@@ -39,6 +44,7 @@ import com.tvbox.app.domain.correspondingEpisodeIndex
 
 private val SidebarAccent = Color(0xFF7AE2BA)
 private val SidebarMuted = Color.White.copy(alpha = 0.6f)
+private val SidebarButtonHorizontalPadding = 4.dp
 
 @Composable
 internal fun PlayerSettingsSidebar(
@@ -122,7 +128,8 @@ internal fun PlayerSettingsSidebar(
                                 value = value,
                                 selected = lastEntry == entry,
                                 trailingText = "›",
-                                inlineValue = true,
+                                inlineValue = entry != PlayerPanel.Episodes,
+                                valueMaxLines = if (entry == PlayerPanel.Episodes) Int.MAX_VALUE else 1,
                                 modifier = Modifier.initialFocusWhen(lastEntry == entry, initialFocus),
                                 onClick = {
                                     lastEntry = entry
@@ -264,22 +271,43 @@ private fun EpisodeSettings(
     }
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("共 ${titles.size} 集", color = SidebarMuted, style = MaterialTheme.typography.labelSmall)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            state = grid,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            itemsIndexed(titles) { index, title ->
-                val selected = index == selectedIndex
-                SidebarButton(
-                    if (selected) "$title ✓" else title,
-                    { onSelect(index) },
-                    Modifier.initialFocusWhen(index == initialIndex, initialFocus),
-                    selected = selected,
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val gap = 6.dp
+            val style = MaterialTheme.typography.labelMedium
+            val measurer = rememberTextMeasurer()
+            val compactWidth = with(LocalDensity.current) {
+                ((maxWidth - gap) / 2 - SidebarButtonHorizontalPadding * 2).roundToPx().coerceAtLeast(0)
+            }
+            // Include the selection mark so choosing an episode doesn't move it to a different row.
+            val fullRows = remember(titles, compactWidth, style, measurer) {
+                titles.map { title ->
+                    measurer.measure(
+                        text = "$title ✓",
+                        style = style,
+                        softWrap = false,
+                        maxLines = 1,
+                        constraints = Constraints(maxWidth = compactWidth),
+                    ).hasVisualOverflow
+                }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = grid,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                itemsIndexed(titles, span = { index, _ -> GridItemSpan(if (fullRows[index]) maxLineSpan else 1) }) { index, title ->
+                    val selected = index == selectedIndex
+                    SidebarButton(
+                        if (selected) "$title ✓" else title,
+                        { onSelect(index) },
+                        Modifier.initialFocusWhen(index == initialIndex, initialFocus),
+                        selected = selected,
+                        wrapText = true,
+                    )
+                }
             }
         }
     }
@@ -292,6 +320,7 @@ private fun SidebarButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     primary: Boolean = false,
+    wrapText: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
@@ -313,11 +342,17 @@ private fun SidebarButton(
             .onFocusChanged { focused = it.isFocused }
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 44.dp)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = SidebarButtonHorizontalPadding, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (primary) Color(0xFF101514) else Color.White,
-            style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text,
+            color = if (primary) Color(0xFF101514) else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = if (wrapText) TextAlign.Center else null,
+            maxLines = if (wrapText) Int.MAX_VALUE else 1,
+            overflow = if (wrapText) TextOverflow.Clip else TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -1,16 +1,39 @@
 ﻿package com.tvbox.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Surface
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.MoviePosterCard
@@ -54,6 +78,10 @@ fun SearchScreen(
     val grid = rememberLazyGridState()
     val returnFocus = rememberReturnFocus()
     val searchButtonFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LifecycleStartEffect(actions) {
+        onStopOrDispose { actions.clearSearchTitleSuggestions() }
+    }
     var handledPhoneNonce by rememberSaveable { mutableIntStateOf(0) }
     if (state.phoneSearchDialogVisible) PhoneSearchDialog(state, actions)
     LaunchedEffect(state.phoneSearchCompletedNonce, state.phoneSearchDialogVisible,
@@ -71,8 +99,7 @@ fun SearchScreen(
                 }
             }
         } else if (!state.searchLoading) {
-            withFrameNanos { }
-            searchButtonFocus.requestFocus()
+            searchButtonFocus.requestPlayerControlFocus()
             handledPhoneNonce = state.phoneSearchCompletedNonce
         }
     }
@@ -89,87 +116,184 @@ fun SearchScreen(
         }
     }
     RestoreGridFocus(returnFocus, grid, state.searchResults.mapIndexed { index, item -> "${item.apiLineId}:${item.id}" to index })
-    PageSurface { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Text(
-                text = "搜索",
-                style = MaterialTheme.typography.headlineLarge,
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            PhoneSearchInputRow(
-                onPhoneInput = actions::openPhoneSearchDialog,
-                fontScale = state.appSettings.fontScale.typographyScale,
-                showMenuKey = true,
-                input = {
-                    OutlinedTextField(
-                        value = fieldValue,
-                        onValueChange = {
-                            fieldValue = it
-                            actions.updateSearchQuery(it.text)
-                        },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("影片名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
-                    )
-                },
-                actions = {
-                    SearchActionButton(
-                        text = if (state.searchLoading) "搜索中" else "搜索",
-                        onClick = actions::submitSearch,
-                        enabled = !state.searchLoading,
-                        modifier = Modifier.focusRequester(searchButtonFocus),
-                    )
-                    SearchActionButton(text = "返回", onClick = actions::goBack)
-                },
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            val searchProgress = state.searchTotalSources.takeIf { it > 0 }?.let { total ->
-                buildString {
-                    append("已完成 ${state.searchCompletedSources}/$total 条线路 · 找到 ${state.searchResults.size} 个结果")
-                    if (state.searchFailedSources > 0) append(" · ${state.searchFailedSources} 条请求失败")
-                }
+    val onEdit: (TextFieldValue) -> Unit = { value ->
+        if (value.text != fieldValue.text) actions.editSearchQuery(value.text)
+        fieldValue = value
+    }
+    val onSuggestion: (String) -> Boolean = { title ->
+        actions.selectSearchTitleSuggestion(title).also { selected ->
+            if (selected) {
+                fieldValue = queryFieldValue(title)
+                keyboard?.hide()
             }
-            when {
-                state.searchLoading && state.searchResults.isEmpty() -> LoadingState(
-                    text = searchProgress ?: "正在搜索多个影视来源",
+        }
+    }
+    PageSurface { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            if (state.appSettings.deviceMode == DeviceMode.Television && maxWidth >= 600.dp && maxHeight >= 310.dp) {
+                TvSearchLayout(
+                    state, actions, fieldValue, { edit -> onEdit(edit(fieldValue)) }, onSuggestion,
+                    searchButtonFocus, returnFocus, grid,
                 )
-                state.searchError != null && state.searchResults.isEmpty() -> ErrorState(
-                    message = state.searchError,
-                    onRetry = actions::retrySearch,
+            } else {
+                TouchSearchLayout(
+                    state, actions, fieldValue, onEdit, onSuggestion, searchButtonFocus, returnFocus, grid,
                 )
-                else -> Column(modifier = Modifier.fillMaxSize()) {
-                    searchProgress?.let { progress ->
-                        Text(
-                            text = progress,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
-                        state = grid,
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(state.searchResults, key = { "${it.apiLineId}-${it.id}" }) { movie ->
-                            MoviePosterCard(
-                                movie = movie,
-                                onClick = {
-                                    returnFocus.mark("${movie.apiLineId}:${movie.id}", state.searchResults.indexOf(movie))
-                                    actions.openDetail(movie.id, movie.apiLineId)
-                                },
-                                modifier = returnFocus.modifier("${movie.apiLineId}:${movie.id}", state.searchResults.indexOf(movie)),
-                            )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TouchSearchLayout(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    fieldValue: TextFieldValue,
+    onEdit: (TextFieldValue) -> Unit,
+    onSuggestion: (String) -> Boolean,
+    searchButtonFocus: FocusRequester,
+    returnFocus: ReturnFocus,
+    grid: LazyGridState,
+) {
+    val inputFocus = remember { FocusRequester() }
+    val firstSuggestionFocus = remember { FocusRequester() }
+    var inputWidth by remember { mutableIntStateOf(0) }
+    var inputLeft by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val suggestions = state.searchTitleSuggestions
+    val showSuggestions = suggestions.isNotEmpty() && inputWidth > 0 && !state.phoneSearchDialogVisible
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            text = "搜索",
+            style = MaterialTheme.typography.headlineLarge,
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        PhoneSearchInputRow(
+            onPhoneInput = actions::openPhoneSearchDialog,
+            fontScale = state.appSettings.fontScale.typographyScale,
+            showMenuKey = true,
+            input = {
+                OutlinedTextField(
+                    value = fieldValue,
+                    onValueChange = onEdit,
+                    modifier = Modifier.weight(1f)
+                        .focusRequester(inputFocus)
+                        .onGloballyPositioned {
+                            inputLeft = it.positionInParent().x.toInt()
+                            inputWidth = it.size.width
                         }
+                        .onPreviewKeyEvent { event ->
+                            event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown &&
+                                showSuggestions && firstSuggestionFocus.requestFocus()
+                        },
+                    singleLine = true,
+                    label = { Text("影片名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
+                )
+            },
+            actions = {
+                SearchActionButton(
+                    text = if (state.searchLoading) "搜索中" else "搜索",
+                    onClick = actions::submitSearch,
+                    enabled = !state.searchLoading,
+                    modifier = Modifier.focusRequester(searchButtonFocus),
+                )
+                SearchActionButton(text = "返回", onClick = actions::goBack)
+            },
+        )
+        if (showSuggestions) {
+            Spacer(modifier = Modifier.height(10.dp))
+            SearchTitleSuggestionRow(
+                titles = suggestions,
+                modifier = Modifier
+                    .absoluteOffset(x = with(density) { inputLeft.toDp() })
+                    .width(with(density) { inputWidth.toDp() }),
+                firstFocus = firstSuggestionFocus,
+                inputFocus = inputFocus,
+                onSelect = { title ->
+                    if (onSuggestion(title)) {
+                        if (!state.searchLoading) searchButtonFocus.requestFocus()
+                        else inputFocus.requestFocus()
+                    }
+                },
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        SearchResultsPane(state, actions, returnFocus, grid, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun SearchResultsPane(
+    state: TvBoxUiState,
+    actions: TvBoxViewModel,
+    returnFocus: ReturnFocus,
+    grid: LazyGridState,
+    modifier: Modifier = Modifier,
+    tvColumns: Int? = null,
+    entryFocus: FocusRequester? = null,
+    leftFocus: (() -> FocusRequester)? = null,
+) {
+    val progress = state.searchTotalSources.takeIf { it > 0 }?.let { total ->
+        buildString {
+            append("已完成 ${state.searchCompletedSources}/$total 条线路 · 找到 ${state.searchResults.size} 个结果")
+            if (state.searchFailedSources > 0) append(" · ${state.searchFailedSources} 条请求失败")
+        }
+    }
+    val lastFirstVisibleIndex = (state.searchResults.lastIndex.coerceAtLeast(0) / (tvColumns ?: 1)) * (tvColumns ?: 1)
+    Column(modifier) {
+        when {
+            state.searchLoading && state.searchResults.isEmpty() -> LoadingState(text = progress ?: "正在搜索多个影视来源")
+            state.searchError != null && state.searchResults.isEmpty() && entryFocus != null -> {
+                Text(state.searchError, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                SearchActionButton(
+                    text = "重试",
+                    onClick = actions::retrySearch,
+                    modifier = Modifier.focusRequester(entryFocus).focusProperties {
+                        left = leftFocus?.invoke() ?: FocusRequester.Default
+                    },
+                )
+            }
+            state.searchError != null && state.searchResults.isEmpty() -> ErrorState(
+                message = state.searchError,
+                onRetry = actions::retrySearch,
+            )
+            state.searchResults.isEmpty() && tvColumns != null -> Text(
+                "输入关键词后，选择「搜索」。",
+                color = TvColors.TextSecondary,
+            )
+            else -> {
+                progress?.let {
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(10.dp))
+                }
+                LazyVerticalGrid(
+                    columns = tvColumns?.let { GridCells.Fixed(it) } ?: GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
+                    state = grid,
+                    contentPadding = PaddingValues(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (tvColumns == null) 18.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(state.searchResults, key = { _, movie -> "${movie.apiLineId}-${movie.id}" }) { index, movie ->
+                        val key = "${movie.apiLineId}:${movie.id}"
+                        var cardModifier = returnFocus.modifier(key, index)
+                        if (entryFocus != null && index == grid.firstVisibleItemIndex.coerceAtMost(lastFirstVisibleIndex)) {
+                            cardModifier = cardModifier.focusRequester(entryFocus)
+                        }
+                        if (leftFocus != null && tvColumns != null && index % tvColumns == 0) {
+                            cardModifier = cardModifier.focusProperties { left = leftFocus() }
+                        }
+                        MoviePosterCard(
+                            movie = movie,
+                            onClick = {
+                                returnFocus.mark(key, index)
+                                actions.openDetail(movie.id, movie.apiLineId)
+                            },
+                            modifier = cardModifier,
+                        )
                     }
                 }
             }
@@ -184,13 +308,51 @@ private fun queryFieldValue(query: String): TextFieldValue =
     TextFieldValue(query, TextRange(query.length))
 
 @Composable
+private fun SearchTitleSuggestionRow(
+    titles: List<String>,
+    modifier: Modifier,
+    firstFocus: FocusRequester,
+    inputFocus: FocusRequester,
+    onSelect: (String) -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text("片名联想", style = MaterialTheme.typography.labelMedium, color = TvColors.TextSecondary)
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(4.dp).focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                titles.forEachIndexed { index, title ->
+                    SearchActionButton(
+                        text = title,
+                        onClick = { onSelect(title) },
+                        modifier = (if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                            .focusProperties { up = inputFocus }
+                            .widthIn(max = 240.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        singleLine = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchActionButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(50),
+    singleLine: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(50)
     var focused by remember { mutableStateOf(false) }
     Button(
         onClick = onClick,
@@ -214,6 +376,8 @@ private fun SearchActionButton(
         Text(
             text = text,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
         )
     }
 }

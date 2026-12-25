@@ -186,7 +186,8 @@ private data class HomeShelf(
 @Composable
 internal fun ImmersiveHomeScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val sourceId = state.selectedApiLineId
-    val ready = !state.homeLoading && state.homeError == null && state.homeSourcePicker == null && sourceId.isNotBlank()
+    val ready = state.appSettingsLoaded && !state.homeLoading && state.homeError == null &&
+        state.homeSourcePicker == null && sourceId.isNotBlank()
     val categories = remember(state.categories) {
         ImmersiveShelf.entries.associateWith(state.categories::immersiveCategories)
     }

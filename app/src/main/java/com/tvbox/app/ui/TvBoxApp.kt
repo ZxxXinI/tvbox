@@ -287,6 +287,9 @@ private fun AppUpdateDialog(
     val update = state.availableUpdate ?: return
     if (!state.updateDialogVisible) return
     val downloadedApkPath = state.updateDownloadedApkPath
+    val confirmEnabled = !state.updateDownloading && !state.updateExporting
+    val confirmFocus = remember { FocusRequester() }
+    var initialFocusRequested by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = actions::dismissUpdateDialog,
         title = {
@@ -336,8 +339,16 @@ private fun AppUpdateDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = !state.updateDownloading && !state.updateExporting,
+            SettingsActionButton(
+                text = when {
+                    state.updateDownloading -> "下载中"
+                    downloadedApkPath != null && state.updateAwaitingInstallPermission -> "授权并安装"
+                    downloadedApkPath != null && state.updateError != null -> "重试安装"
+                    downloadedApkPath != null -> "安装更新"
+                    state.updateError != null -> "重新下载"
+                    else -> "立即更新"
+                },
+                enabled = confirmEnabled,
                 onClick = {
                     if (downloadedApkPath != null) {
                         onInstallUpdate(downloadedApkPath)
@@ -345,27 +356,25 @@ private fun AppUpdateDialog(
                         onStartUpdateDownload()
                     }
                 },
-            ) {
-                Text(
-                    when {
-                        state.updateDownloading -> "下载中"
-                        downloadedApkPath != null && state.updateAwaitingInstallPermission -> "授权并安装"
-                        downloadedApkPath != null && state.updateError != null -> "重试安装"
-                        downloadedApkPath != null -> "安装更新"
-                        state.updateError != null -> "重新下载"
-                        else -> "立即更新"
-                    },
-                )
+                modifier = Modifier.focusRequester(confirmFocus),
+                focusedBorder = TvColors.FocusRing,
+            )
+            // Request focus inside the dialog, after its window and button are attached.
+            LaunchedEffect(confirmEnabled) {
+                if (confirmEnabled && !initialFocusRequested) {
+                    confirmFocus.requestPlayerControlFocus()
+                    initialFocusRequested = true
+                }
             }
         },
         dismissButton = if (!update.force) {
             {
-                TextButton(
+                SettingsActionButton(
+                    text = "稍后再说",
                     enabled = !state.updateDownloading,
                     onClick = actions::dismissUpdateDialog,
-                ) {
-                    Text("稍后再说")
-                }
+                    focusedBorder = TvColors.FocusRing,
+                )
             }
         } else {
             null
@@ -788,7 +797,7 @@ internal fun AiConfigDialog(state: TvBoxUiState, actions: TvBoxViewModel) {
 @Composable
 internal fun VideoApiConfigDialog(state: TvBoxUiState, actions: TvBoxViewModel) {
     PhoneConfigDialog(
-        title = "手机扫码添加视频接口",
+        title = "添加影视源",
         instructions = "在手机上填写接口名称和 MacCms 地址，提交后添加到电视的视频接口列表。",
         url = state.videoApiConfigServerUrl,
         savedMessage = state.videoApiConfigSavedMessage,
@@ -855,6 +864,7 @@ internal fun SettingsActionButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
+    focusedBorder: Color? = null,
 ) {
     val shape = RoundedCornerShape(50)
     var focused by remember { mutableStateOf(false) }
@@ -864,6 +874,7 @@ internal fun SettingsActionButton(
                 if (enabled) {
                     Modifier.tvFocusScale(
                         shape = shape,
+                        focusedBorder = focusedBorder,
                         idleBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
                     )
                 } else {
@@ -912,7 +923,7 @@ private fun HomeCategoryRows(
     firstCategoryModifier: Modifier = Modifier,
 ) {
     val defaultHome = state.appSettings.theme == TvTheme.Default
-    val showDoubanHot = state.appSettings.showDoubanHot
+    val showDoubanHot = state.canShowDoubanHot
     val showCount = defaultHome && state.total > 0 && !state.homeLoading && state.homeError == null
     val inlineCount = showCount && contentWidth >= (640 * state.appSettings.fontScale.typographyScale).dp
     val parentCategories = state.categories.filter { it.parentId == 0 }

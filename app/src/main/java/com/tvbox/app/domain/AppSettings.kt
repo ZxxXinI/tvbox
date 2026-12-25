@@ -6,6 +6,7 @@ data class AppSettings(
     val homeApiLineId: String = "liangzi",
     val homeSourcePromptHandled: Boolean = false,
     val customVideoApiLines: List<CustomVideoApiLine> = emptyList(),
+    val useDefaultVideoSources: Boolean = true,
     val showDoubanHot: Boolean = true,
     val theme: TvTheme = TvTheme.Default,
     val fontScale: TvFontScale = TvFontScale.Normal,
@@ -32,7 +33,9 @@ data class AppSettings(
 data class TvSourceSettings(
     val useDefaultSources: Boolean = true,
     val customSources: List<CustomTvSource> = emptyList(),
-)
+) {
+    val hasEnabledSources: Boolean get() = useDefaultSources || customSources.isNotEmpty()
+}
 
 @Serializable
 data class CustomTvSource(

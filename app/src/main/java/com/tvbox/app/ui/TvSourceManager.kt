@@ -326,7 +326,10 @@ private fun TvSubscriptionForm(
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("添加订阅地址", style = MaterialTheme.typography.titleLarge)
-        Text("请输入 M3U、TXT 或 FongMi JSON 电视频道列表地址。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "请输入 M3U、TXT 或 FongMi JSON 电视频道列表地址。在线订阅每 6 小时自动刷新。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
             value = editor.address,
             onValueChange = actions::updateTvSubscriptionAddress,

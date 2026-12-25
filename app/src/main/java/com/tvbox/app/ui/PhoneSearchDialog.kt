@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tvbox.app.data.PhoneSearchMode
+import com.tvbox.app.ui.components.LocalShowShortcutKeyHints
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
 
@@ -27,6 +28,7 @@ internal fun PhoneSearchInputRow(
     input: @Composable RowScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
+    val showMenuKeyHint = showMenuKey && LocalShowShortcutKeyHints.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < (620 * fontScale).dp
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -35,7 +37,7 @@ internal fun PhoneSearchInputRow(
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PhoneInputButton(onPhoneInput, phoneInputEnabled, showMenuKey, compact)
+                PhoneInputButton(onPhoneInput, phoneInputEnabled, showMenuKeyHint, compact)
                 input()
                 if (!compact) actions()
             }
@@ -66,7 +68,7 @@ private fun PhoneInputButton(onClick: () -> Unit, enabled: Boolean, showMenuKey:
     ) {
         val title: @Composable () -> Unit = {
             Text(
-                "手机扫码输入",
+                "扫码输入",
                 style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 maxLines = 1,
             )
@@ -106,7 +108,7 @@ internal fun PhoneSearchDialog(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
     AlertDialog(
         onDismissRequest = actions::closePhoneSearchDialog,
-        title = { Text("手机扫码输入") },
+        title = { Text("扫码输入") },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
