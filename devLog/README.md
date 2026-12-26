@@ -1,5 +1,9 @@
 ﻿# TVBox AI Dev Log
 
+### 2026-12-26 17:58 - TVBox v1.5.2 正式发行
+
+- GitHub 和 Gitee 同步公开发行，同一签名包与更新清单均核验通过；同步增量非强制 OTA。[发布记录](release.md) · [OTA 记录](ota-update.md)
+
 ### 2026-12-26 17:52 - 准备 TVBox v1.5.2 正式发行
 
 - 使用确认文案，升级到 10502；284 项单测、Release 关键 Lint、正式签名及 16 KB ZIP 对齐通过。候选 APK 与 OTA 附件待双端公开下载校验。[发布记录](release.md)
