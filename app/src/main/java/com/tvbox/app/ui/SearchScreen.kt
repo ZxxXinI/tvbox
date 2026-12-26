@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
+import com.tvbox.app.ui.components.LocalShowShortcutKeyHints
 import com.tvbox.app.ui.components.MoviePosterCard
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.tvFocusScale
@@ -162,46 +164,45 @@ private fun TouchSearchLayout(
     val density = LocalDensity.current
     val suggestions = state.searchTitleSuggestions
     val showSuggestions = suggestions.isNotEmpty() && inputWidth > 0 && !state.phoneSearchDialogVisible
+    val hintSlotHeight = if (LocalShowShortcutKeyHints.current) (16 * state.appSettings.fontScale.typographyScale).dp else 0.dp
     Column(Modifier.fillMaxSize()) {
-        Text(
-            text = "搜索",
-            style = MaterialTheme.typography.headlineLarge,
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("搜索", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+            SearchActionButton(text = "返回", onClick = actions::goBack, singleLine = true)
+        }
         Spacer(modifier = Modifier.height(18.dp))
-        PhoneSearchInputRow(
-            onPhoneInput = actions::openPhoneSearchDialog,
-            fontScale = state.appSettings.fontScale.typographyScale,
-            showMenuKey = true,
-            input = {
-                OutlinedTextField(
-                    value = fieldValue,
-                    onValueChange = onEdit,
-                    modifier = Modifier.weight(1f)
-                        .focusRequester(inputFocus)
-                        .onGloballyPositioned {
-                            inputLeft = it.positionInParent().x.toInt()
-                            inputWidth = it.size.width
-                        }
-                        .onPreviewKeyEvent { event ->
-                            event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown &&
-                                showSuggestions && firstSuggestionFocus.requestFocus()
-                        },
-                    singleLine = true,
-                    label = { Text("影片名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
-                )
-            },
-            actions = {
-                SearchActionButton(
-                    text = if (state.searchLoading) "搜索中" else "搜索",
-                    onClick = actions::submitSearch,
-                    enabled = !state.searchLoading,
-                    modifier = Modifier.focusRequester(searchButtonFocus),
-                )
-                SearchActionButton(text = "返回", onClick = actions::goBack)
-            },
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SearchIconButton(
+                SearchToolbarIcon.Qr, actions::openPhoneSearchDialog, Modifier.width(52.dp),
+                height = 56.dp, hintSlotHeight = hintSlotHeight,
+            )
+            OutlinedTextField(
+                value = fieldValue,
+                onValueChange = onEdit,
+                modifier = Modifier.weight(1f)
+                    .focusRequester(inputFocus)
+                    .onGloballyPositioned {
+                        inputLeft = it.positionInParent().x.toInt()
+                        inputWidth = it.size.width
+                    }
+                    .onPreviewKeyEvent { event ->
+                        event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown &&
+                            showSuggestions && firstSuggestionFocus.requestFocus()
+                    },
+                singleLine = true,
+                label = { Text("影片名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
+            )
+            SearchIconButton(
+                SearchToolbarIcon.Search, actions::submitSearch, Modifier.width(52.dp).focusRequester(searchButtonFocus),
+                height = 56.dp, hintSlotHeight = hintSlotHeight, enabled = !state.searchLoading,
+            )
+        }
         if (showSuggestions) {
             Spacer(modifier = Modifier.height(10.dp))
             SearchTitleSuggestionRow(

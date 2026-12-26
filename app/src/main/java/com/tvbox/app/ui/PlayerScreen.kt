@@ -72,8 +72,12 @@ import com.tvbox.app.domain.PlaybackIssueType
 import com.tvbox.app.domain.PlaybackIssueNotice
 import com.tvbox.app.domain.PlaybackResumeAnchor
 import com.tvbox.app.domain.IntroSkipPolicy
+import com.tvbox.app.domain.OutroSkipAction
+import com.tvbox.app.domain.OutroSkipPolicy
 import com.tvbox.app.domain.introSkipKey
 import com.tvbox.app.domain.introSkipSeconds
+import com.tvbox.app.domain.outroSkipKey
+import com.tvbox.app.domain.outroSkipSeconds
 import com.tvbox.app.domain.SlowBufferReason
 import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
@@ -140,6 +144,9 @@ fun PlayerScreen(
     var readyHistoryMediaId by remember { mutableStateOf<String?>(null) }
     var readyHistoryDurationMs by remember { mutableStateOf(0L) }
     val introPolicy = remember { IntroSkipPolicy() }
+    val outroPolicy = remember { OutroSkipPolicy() }
+    var skippedIntroUntilMs by remember { mutableStateOf(0L) }
+    var outroCompletedAtMs by remember { mutableStateOf<Long?>(null) }
     fun isCurrentPlayback(): Boolean = player.currentMediaItem?.mediaId?.let {
         it == actions.state.value.currentPlaybackKey()
     } == true
@@ -148,7 +155,7 @@ fun PlayerScreen(
         val mediaId = player.currentMediaItem?.mediaId ?: return
         if (mediaId != readyHistoryMediaId || mediaId != snapshot.currentPlaybackKey()) return
         if (durationMs > 0L) readyHistoryDurationMs = durationMs
-        val position = if (player.playbackState == Player.STATE_READY) positionMs
+        val position = outroCompletedAtMs ?: if (player.playbackState == Player.STATE_READY) positionMs
             else resumeAnchor.positionForFailure(positionMs)
         actions.savePlaybackProgress(position, readyHistoryDurationMs, snapshot)
     }
@@ -224,13 +231,39 @@ fun PlayerScreen(
         while (true) {
             delay(200)
             if (!session.canPlay || !isCurrentPlayback() || player.playbackState != Player.STATE_READY) continue
-            val target = introPolicy.target(player.currentPosition, player.duration, player.isCurrentMediaItemSeekable)
-                ?: continue
-            bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
-            player.seekTo(target)
-            resumeAnchor.update(target)
-            saveCurrentProgress(target, player.duration)
-            seekGesturePrompt = "已跳过片头 ${target / 1_000} 秒"
+            val duration = player.duration
+            val position = player.currentPosition
+            val seekable = player.isCurrentMediaItemSeekable
+            val introTarget = introPolicy.target(position, duration, seekable)
+            if (introTarget != null) {
+                bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
+                player.seekTo(introTarget)
+                resumeAnchor.update(introTarget)
+                skippedIntroUntilMs = introTarget
+                saveCurrentProgress(introTarget, player.duration)
+                seekGesturePrompt = "已跳过片头 ${introTarget / 1_000} 秒"
+                seekGesturePromptNonce++
+                continue
+            }
+            if (!player.isPlaying || scrubbing || controlsPanel != PlayerPanel.None || player.isCurrentMediaItemLive) continue
+            val current = actions.state.value
+            val currentMovie = current.detailMovie ?: continue
+            val nextIndex = player.currentMediaItemIndex + 1
+            val action = outroPolicy.action(
+                position, duration, current.appSettings.outroSkipSeconds(currentMovie.apiLineId, currentMovie.id),
+                seekable, hasNextEpisode = nextIndex < player.mediaItemCount, skippedIntroUntilMs = skippedIntroUntilMs,
+            ) ?: continue
+            saveCurrentProgress(duration, duration)
+            if (action == OutroSkipAction.NextEpisode) {
+                player.seekTo(nextIndex, 0L)
+                beginEpisodeIntro()
+            } else {
+                outroCompletedAtMs = duration
+                resumeAnchor.update(duration)
+                session.pause(player)
+                player.seekTo(duration)
+            }
+            seekGesturePrompt = if (action == OutroSkipAction.NextEpisode) "已跳过片尾 · 播放下一集" else "已跳过片尾"
             seekGesturePromptNonce++
         }
     }
@@ -261,7 +294,9 @@ fun PlayerScreen(
     val handlePlaybackIssue = issue@ { issueType: PlaybackIssueType, switchPrefix: String, finalPrefix: String,
         message: String, localDecoderFailure: Boolean ->
         val currentState = actions.state.value
-        if (!isCurrentPlayback() || (!session.canPlay && issueType != PlaybackIssueType.Error)) return@issue
+        if (!isCurrentPlayback() || outroCompletedAtMs != null ||
+            (!session.canPlay && issueType != PlaybackIssueType.Error)
+        ) return@issue
         val resumePosition = resumeAnchor.positionForFailure(player.currentPosition)
         saveCurrentProgress(resumePosition, player.duration.takeIf { it > 0 } ?: 0)
         val issueToRecord = if (!localDecoderFailure && attemptTracker.shouldRecordIssue(currentState.currentPlaybackKey(), issueType)) {
@@ -360,6 +395,9 @@ fun PlayerScreen(
                         loadedState.copy(playerEpisodeIndex = player.currentMediaItemIndex).currentPlaybackKey() !=
                         player.currentMediaItem?.mediaId) return
                     introPolicy.cancel()
+                    if (outroCompletedAtMs?.let { newPosition.positionMs < it } == true) {
+                        outroCompletedAtMs = null
+                    }
                     resumeAnchor.update(newPosition.positionMs)
                     bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
                     bufferingPlaybackKey = null
@@ -383,6 +421,9 @@ fun PlayerScreen(
                     resumeAnchor.update(player.currentPosition)
                     readyHistoryMediaId = null
                     readyHistoryDurationMs = 0L
+                    skippedIntroUntilMs = 0L
+                    outroCompletedAtMs = null
+                    outroPolicy.beginMedia()
                     failedSourceIndexes = emptySet()
                     playbackIssue = null
                     playbackNotice = null
@@ -470,6 +511,9 @@ fun PlayerScreen(
         loadedState = state
         readyHistoryMediaId = null
         readyHistoryDurationMs = 0L
+        skippedIntroUntilMs = 0L
+        outroCompletedAtMs = null
+        outroPolicy.beginMedia()
         resumeAnchor.update(state.playerStartPositionMs)
         introPolicy.begin(state.playerCanSkipIntro, state.appSettings.introSkipSeconds(movie.apiLineId, movie.id))
         actions.consumeIntroStartRequest(state.currentPlaybackKey())
@@ -939,9 +983,16 @@ fun PlayerScreen(
                 positionMs = uiPosition, durationMs = uiDuration, playing = uiPlaying,
                 speed = state.playerSpeed, panel = controlsPanel, diagnostics = diagnostics,
                 videoScaleMode = state.appSettings.videoScaleMode,
-                defaultIntroSeconds = state.appSettings.defaultIntroSkipSeconds,
-                introSecondsOverride = state.appSettings.introSkipOverrides[introSkipKey(movie.apiLineId, movie.id)],
-                onIntroSeconds = actions::updateMovieIntroSkipSeconds,
+                introSkip = SkipDurationSetting(
+                    state.appSettings.defaultIntroSkipSeconds,
+                    state.appSettings.introSkipOverrides[introSkipKey(movie.apiLineId, movie.id)],
+                    actions::updateMovieIntroSkipSeconds,
+                ),
+                outroSkip = SkipDurationSetting(
+                    state.appSettings.defaultOutroSkipSeconds,
+                    state.appSettings.outroSkipOverrides[outroSkipKey(movie.apiLineId, movie.id)],
+                    actions::updateMovieOutroSkipSeconds,
+                ),
                 onPanel = { controlsPanel = it; controlsInteraction++ },
                 onToggle = { togglePlaybackByGesture(); controlsInteraction++ },
                 onEpisode = { index ->

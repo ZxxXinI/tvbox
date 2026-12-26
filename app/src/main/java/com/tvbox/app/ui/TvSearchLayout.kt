@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,8 +39,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -116,6 +113,7 @@ internal fun TvSearchLayout(
             val resultWidth = (maxWidth - gap) * 0.57f
             val fontScale = state.appSettings.fontScale.typographyScale
             val actionHeight = if (compactHeight) 46.dp else 58.dp
+            val hintSlotHeight = if (menuHint) (16 * fontScale).dp else 0.dp
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 Column(
                     Modifier.weight(0.43f).fillMaxHeight().verticalScroll(rememberScrollState()),
@@ -123,22 +121,19 @@ internal fun TvSearchLayout(
                 ) {
                     TvQueryDisplay(fieldValue, compactHeight)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-                        TvSearchTile(
-                            "扫码输入", actions::openPhoneSearchDialog, leftPaneKey(0, 0).width((64 * fontScale + 12).dp),
-                            minHeight = actionHeight,
-                            hint = if (menuHint) "菜单键" else null,
+                        val tools = listOf(
+                            SearchToolbarIcon.Qr to actions::openPhoneSearchDialog,
+                            SearchToolbarIcon.Left to { onEdit { it.moveSearchCaret(-1) } },
+                            SearchToolbarIcon.Right to { onEdit { it.moveSearchCaret(1) } },
+                            SearchToolbarIcon.Delete to { onEdit { it.deleteSearchCharacter() } },
+                            SearchToolbarIcon.Search to { if (!state.searchLoading) actions.submitSearch() },
                         )
-                        TvSearchTile("‹", { onEdit { it.moveSearchCaret(-1) } }, leftPaneKey(0, 1).weight(1f),
-                            minHeight = actionHeight, description = "光标左移")
-                        TvSearchTile("›", { onEdit { it.moveSearchCaret(1) } }, leftPaneKey(0, 2).weight(1f),
-                            minHeight = actionHeight, description = "光标右移")
-                        TvSearchTile("⌫", { onEdit { it.deleteSearchCharacter() } }, leftPaneKey(0, 3).weight(1f),
-                            minHeight = actionHeight, description = "删除光标左边的字符")
-                        TvSearchTile(
-                            "搜索", { if (!state.searchLoading) actions.submitSearch() },
-                            leftPaneKey(0, 4).width((32 * fontScale + 18).dp),
-                            minHeight = actionHeight,
-                        )
+                        tools.forEachIndexed { index, (icon, onClick) ->
+                            SearchIconButton(
+                                icon, onClick, leftPaneKey(0, index).weight(1f),
+                                height = actionHeight, hintSlotHeight = hintSlotHeight,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(if (compactHeight) 0.dp else 6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(keyGap)) {
@@ -254,23 +249,19 @@ private fun TvSearchTile(
     onClick: () -> Unit,
     modifier: Modifier,
     minHeight: Dp,
-    hint: String? = null,
-    description: String? = null,
     alignStart: Boolean = false,
     keyLabel: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     val accent = TvColors.Accent
-    val filled = focused && hint == null
     Surface(
         modifier = modifier.heightIn(min = minHeight)
             .clip(shape)
             .onFocusChanged { focused = it.isFocused }
-            .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
             .clickable(role = Role.Button, onClick = onClick),
-        color = if (filled) accent else TvColors.SurfaceRaised,
-        contentColor = if (filled) MaterialTheme.colorScheme.onPrimary else TvColors.TextPrimary,
+        color = if (focused) accent else TvColors.SurfaceRaised,
+        contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else TvColors.TextPrimary,
         shape = shape,
         border = if (focused) BorderStroke(2.dp, TvColors.AccentStrong) else null,
     ) {
@@ -281,13 +272,12 @@ private fun TvSearchTile(
         ) {
             Text(
                 label,
-                style = if (description != null || keyLabel) MaterialTheme.typography.titleMedium
+                style = if (keyLabel) MaterialTheme.typography.titleMedium
                     else MaterialTheme.typography.labelLarge,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (hint != null) Text(hint, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1)
         }
     }
 }

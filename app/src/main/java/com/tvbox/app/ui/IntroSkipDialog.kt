@@ -10,14 +10,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.tvbox.app.domain.MAX_INTRO_SKIP_SECONDS
+import com.tvbox.app.domain.MAX_OUTRO_SKIP_SECONDS
 import com.tvbox.app.ui.components.tvFocusScale
 
-internal val introSkipPresets = listOf(0, 30, 60, 90, 120)
+internal enum class PlaybackSkipPart(val label: String, val maxSeconds: Int, val description: String) {
+    Intro("片头", MAX_INTRO_SKIP_SECONDS, "从头播放时自动跳过开头。\n续播保留原进度。"),
+    Outro("片尾", MAX_OUTRO_SKIP_SECONDS, "播到最后这段时自动跳过。\n有下一集则续播，否则结束播放。"),
+}
 
-internal fun introSkipLabel(seconds: Int): String = if (seconds == 0) "不跳过" else "${seconds} 秒"
+internal data class SkipDurationSetting(
+    val defaultSeconds: Int,
+    val overrideSeconds: Int?,
+    val onSave: (Int?) -> Unit,
+)
+
+internal val skipDurationPresets = listOf(0, 30, 60, 90, 120)
+
+internal fun skipDurationLabel(seconds: Int): String = if (seconds == 0) "不跳过" else "${seconds} 秒"
 
 @Composable
-internal fun IntroSkipDuration(
+internal fun SkipDurationSummary(
+    part: PlaybackSkipPart,
     seconds: Int,
     secondaryColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
@@ -28,7 +41,7 @@ internal fun IntroSkipDuration(
             Text("秒", Modifier.alignByBaseline(), color = secondaryColor, style = MaterialTheme.typography.bodyMedium)
         }
         Text(
-            "从头播放时自动跳过开头。\n续播保留原进度。",
+            part.description,
             color = secondaryColor,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -36,29 +49,30 @@ internal fun IntroSkipDuration(
 }
 
 @Composable
-internal fun IntroSkipDialog(
+internal fun SkipDurationDialog(
+    part: PlaybackSkipPart,
     seconds: Int,
     onDismiss: () -> Unit,
     onSave: (Int) -> Unit,
 ) {
-    var number by remember { mutableIntStateOf(seconds.coerceIn(0, MAX_INTRO_SKIP_SECONDS)) }
+    var number by remember(part) { mutableIntStateOf(seconds.coerceIn(0, part.maxSeconds)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("默认跳过片头") },
+        title = { Text("默认跳过${part.label}") },
         text = {
             Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                IntroSkipDuration(number)
+                SkipDurationSummary(part, number)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IntroSkipOption("−5 秒", { number = (number - 5).coerceAtLeast(0) }, Modifier.weight(1f))
-                    IntroSkipOption("+5 秒", { number = (number + 5).coerceAtMost(MAX_INTRO_SKIP_SECONDS) }, Modifier.weight(1f))
+                    SkipDurationOption("−5 秒", { number = (number - 5).coerceAtLeast(0) }, Modifier.weight(1f))
+                    SkipDurationOption("+5 秒", { number = (number + 5).coerceAtMost(part.maxSeconds) }, Modifier.weight(1f))
                 }
                 Text("常用时长", style = MaterialTheme.typography.bodySmall)
-                introSkipPresets.chunked(3).forEach { presets ->
+                skipDurationPresets.chunked(3).forEach { presets ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         presets.forEach { value ->
-                            IntroSkipOption(
-                                text = introSkipLabel(value),
+                            SkipDurationOption(
+                                text = skipDurationLabel(value),
                                 onClick = { number = value },
                                 modifier = Modifier.weight(1f),
                                 selected = number == value,
@@ -78,7 +92,7 @@ internal fun IntroSkipDialog(
 }
 
 @Composable
-private fun IntroSkipOption(
+private fun SkipDurationOption(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

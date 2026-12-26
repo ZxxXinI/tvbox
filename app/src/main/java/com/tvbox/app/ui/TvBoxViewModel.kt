@@ -46,6 +46,9 @@ import com.tvbox.app.domain.AiModelConfig
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.introSkipKey
 import com.tvbox.app.domain.withIntroSkipOverride
+import com.tvbox.app.domain.MAX_OUTRO_SKIP_SECONDS
+import com.tvbox.app.domain.outroSkipKey
+import com.tvbox.app.domain.withOutroSkipOverride
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.AiProviders
 import com.tvbox.app.domain.ApiLine
@@ -2311,6 +2314,19 @@ class TvBoxViewModel(
     fun updateMovieIntroSkipSeconds(seconds: Int?) {
         val movie = _state.value.detailMovie ?: return
         val settings = _state.value.appSettings.withIntroSkipOverride(introSkipKey(movie.apiLineId, movie.id), seconds)
+        _state.update { it.copy(appSettings = settings) }
+        saveSettings(settings)
+    }
+
+    fun updateDefaultOutroSkipSeconds(seconds: Int) {
+        val settings = _state.value.appSettings.copy(defaultOutroSkipSeconds = seconds.coerceIn(0, MAX_OUTRO_SKIP_SECONDS))
+        _state.update { it.copy(appSettings = settings) }
+        saveSettings(settings)
+    }
+
+    fun updateMovieOutroSkipSeconds(seconds: Int?) {
+        val movie = _state.value.detailMovie ?: return
+        val settings = _state.value.appSettings.withOutroSkipOverride(outroSkipKey(movie.apiLineId, movie.id), seconds)
         _state.update { it.copy(appSettings = settings) }
         saveSettings(settings)
     }

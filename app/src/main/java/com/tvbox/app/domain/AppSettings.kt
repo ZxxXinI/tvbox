@@ -25,6 +25,8 @@ data class AppSettings(
     val deviceMode: DeviceMode = DeviceMode.Television,
     val defaultIntroSkipSeconds: Int = 0,
     val introSkipOverrides: Map<String, Int> = emptyMap(),
+    val defaultOutroSkipSeconds: Int = 0,
+    val outroSkipOverrides: Map<String, Int> = emptyMap(),
     val tvSources: TvSourceSettings = TvSourceSettings(),
     val playbackBufferSettings: PlaybackBufferSettings = PlaybackBufferSettings(),
 )

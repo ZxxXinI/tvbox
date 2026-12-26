@@ -17,9 +17,12 @@ class PlayerNavigationTest {
         assertEquals(PlayerPanel.None, PlayerPanel.None.parentPanel())
     }
 
-    @Test fun settingsIncludePlaybackInfoAfterSources() {
+    @Test fun settingsIncludeOutroNextToIntroAndPlaybackInfoAfterSources() {
         assertEquals(
-            listOf(PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Episodes, PlayerPanel.Sources, PlayerPanel.Info),
+            listOf(
+                PlayerPanel.Picture, PlayerPanel.Intro, PlayerPanel.Outro,
+                PlayerPanel.Episodes, PlayerPanel.Sources, PlayerPanel.Info,
+            ),
             playerSettingsPanels,
         )
         assertEquals(playerSettingsPanels.size, playerSettingsPanels.distinct().size)

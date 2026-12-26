@@ -1,5 +1,18 @@
 ﻿# Settings - 2026-06-28
 
+## 2026-12-26 10:16 - 新版设置页签名 Release 测试包
+
+- 本地测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-settings-sidebar-test-release.apk`，版本 1.5.1（10501），5806736 字节。SHA-256：`39a8dc4e85e69b30eb37e2f9bbdb315016784b3e0f43e28506fc3dcb6e5090a8`。
+- 已通过 233 项单元测试、Release 构建和关键 Lint；APK 签名证书与正式 v1.5.1 一致、16 KB ZIP 对齐校验通过，并在 APK 中确认设置页新文案。未安装、未提交、未发布。
+- [返回主日志](README.md)
+
+## 2026-12-26 10:11 - 左侧分类与右侧内容的设置页
+
+- `app/src/main/java/com/tvbox/app/ui/SettingsWorkspace.kt`：实现六项固定侧栏，右侧仅渲染当前分类；独立滚动、选中与焦点状态分离，遥控器右键或确认进入右栏，左键回当前分类。窄屏保留左侧布局，缩减图标并堆叠长设置值。
+- `app/src/main/java/com/tvbox/app/ui/SettingsScreen.kt`：把原设置项归入设备与外观、播放、影视源、电视源、大模型和更新与关于。去广告、视频解码、MP2 软解和线路统计归入高级播放设置；返回回到播放分类。既有配置、持久化、设置子弹窗和来源管理流程不变。从 AI 推荐进入时直接显示大模型；关闭首页源选择和自定义来源管理时回原入口。
+- Debug 与 Release Kotlin 编译、233 项单元测试和 Release 关键 Lint 通过；未上设备验收遥控器或触摸操作，未打包、未提交、未发布。
+- [返回主日志](README.md)
+
 ## 2026-12-08 08:50 - 全局数字快捷键提示开关
 
 - `AppSettings.kt`、`AppSettingsRepository.kt` 和 `TvBoxViewModel.kt` 保存本机的快捷键提示开关。旧设置缺少该字段时读取为开启，复用现有串行写入流程。

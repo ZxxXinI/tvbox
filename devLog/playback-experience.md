@@ -1,5 +1,17 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-26 10:39 - 片尾跳过与搜索工具栏签名 Release 测试包
+
+- 产物 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-outro-skip-search-icons-test-release.apk`，版本 1.5.1（10501），5823120 字节。SHA-256：`fad0c664ace5102c9bbb411973d106bfdf355ad347164674e2f6a2dec54fdc88`。
+- 238 项单测、Release 构建和关键 Lint 通过。APK 非 Debug，签名证书与正式 v1.5.1 一致，16 KB ZIP 对齐通过；在 APK 中确认片尾跳过及搜索工具栏图标相关内容。未安装、未提交、未发布。
+- [返回主日志](README.md)
+
+## 2026-12-26 10:32 - 点播自动跳过片尾
+
+- `AppSettings.kt`、`AppSettingsRepository.kt`、`TvBoxViewModel.kt`：存储默认片尾秒数和单片覆盖，默认 0 秒，原片头配置不受影响。设置页放在片头下方，播放页沿用右侧设置子页，单片可恢复使用默认值。
+- `OutroSkip.kt`、`PlayerScreen.kt`：当前点播实际播放且可寻址、总时长有效时检查片尾范围；暂停、拖动、打开播放设置和直播不触发。有下一集则直接切集，否则结束当前内容、保留播放页并记录完成进度。每个当前媒体只触发一次，避免超长设置或片头片尾重叠导致开播即跳集。
+- `OutroSkipTest.kt`、`PlayerNavigationTest.kt`：覆盖继承与覆盖、触发边界、最后一集、短片保护、单次触发及子页返回。全量 238 项单测和 Release 关键 Lint 通过；未打包、安装或进行设备实播。
+
 ## 2026-12-16 15:57 - 合并 PR #11 音频回归测试
 
 - `app/src/androidTest/java/com/tvbox/app/ui/AudioPlaybackTest.kt` 使用 `app/src/androidTest/assets/` 中的 `aac.ts` 和 `mp2.ts` 模拟离线 HLS 播放。`app/build.gradle.kts` 只为设备测试增加 runner 和 JUnit 扩展，播放器沿用现有 minimp3 实现。

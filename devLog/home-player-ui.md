@@ -1,5 +1,17 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-12-26 10:32 - 搜索工具栏图标与尺寸统一
+
+- `SearchIconButton.kt`、`TvSearchLayout.kt`：扫码及搜索改为二维码、放大镜图标；电视键盘首排五个按钮等宽、等高，图标居中对齐，保留遥控器原导航及绿色菜单键提示开关。图标保留无障碍文字标签。
+- `SearchScreen.kt`：触屏的关键词框两侧使用等尺寸图标按钮，返回放在标题栏；AI 推荐的扫码入口、片名联想和检索逻辑不变。
+- Debug/Release Kotlin 编译、238 项全量单测及 Release 关键 Lint 通过；未上设备做界面验证。
+
+## 2026-12-26 09:48 - 默认与影院主题详情页统一滚动
+
+- `DetailScreen.kt`：将简介和线路放到选集的同一个纵向懒加载网格，移除固定高度的简介滚动区与独立选集视口。宽屏保留原操作区，窄屏将播放、展开和返回放到下面。完整简介弹窗、线路横向滚动和沉浸主题行为保持不变。
+- 初次进入时聚焦顶部操作；从播放返回时恢复当前集，切换线路时不主动把焦点从标签拉走。当前仅检查编译、233 项单元测试和 `lintVitalRelease`，未进行遥控器或触屏真机验证。
+- 同版本号签名测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-unified-detail-scroll-test-release.apk`，5806736 字节，SHA-256 `6ebef5e83b1f9aecd59503dfd7cf262b87838f2677c21afc8a6f5595ca79b714`；已校验正式签名和 16 KB 对齐，未提交、未安装、未发布。
+
 ## 2026-12-25 21:38 - 片名联想恢复纯文字候选
 
 - `SearchScreen.kt`、`TvSearchLayout.kt` 移除候选缩略图组件；`TitleSuggestionRepository.kt`、`TvBoxViewModel.kt` 恢复只处理片名的模型，不再解析或加载联想封面。搜索结果继续使用原有海报卡片。
