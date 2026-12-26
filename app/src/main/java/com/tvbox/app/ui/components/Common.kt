@@ -70,7 +70,10 @@ import com.tvbox.app.domain.Movie
 import com.tvbox.app.domain.WatchHistoryItem
 import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.SettingsActionButton
+import com.tvbox.app.ui.SearchToolbarGlyph
+import com.tvbox.app.ui.SearchToolbarIcon
 import com.tvbox.app.ui.requestPlayerControlFocus
+import com.tvbox.app.ui.searchMode
 import com.tvbox.app.ui.theme.LocalTvLayout
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
@@ -83,7 +86,6 @@ fun AppHeader(
     subtitle: String,
     onHistory: () -> Unit,
     onSearch: () -> Unit,
-    onAiRecommend: () -> Unit = {},
     onLive: () -> Unit = {},
     onPlatformLive: () -> Unit = {},
     onSettings: () -> Unit = {},
@@ -128,7 +130,6 @@ fun AppHeader(
             if (showShortcutActions) {
                 HeaderActionButton(text = "历史", onClick = onHistory, legacyStyle = true, shortcutKey = 1, modifier = firstActionModifier)
                 HeaderActionButton(text = "搜索", onClick = onSearch, legacyStyle = true, shortcutKey = 2)
-                HeaderActionButton(text = "推荐", onClick = onAiRecommend, legacyStyle = true, shortcutKey = 3)
                 HeaderActionButton(text = "电视", onClick = onLive, legacyStyle = true, shortcutKey = 4)
                 HeaderActionButton(text = "直播", onClick = onPlatformLive, legacyStyle = true, shortcutKey = 5)
                 HeaderActionButton(text = "设置", onClick = onSettings, legacyStyle = true, shortcutKey = 6)
@@ -144,7 +145,7 @@ fun AppHeader(
 fun AppNavigationRail(
     screen: TvScreen,
     onHome: () -> Unit,
-    onAiRecommend: () -> Unit,
+    onSearch: () -> Unit,
     onLive: () -> Unit,
     onPlatformLive: () -> Unit,
     onSettings: () -> Unit,
@@ -181,7 +182,7 @@ fun AppNavigationRail(
                 TvNavigationItem("首页", NavigationIcon.Home, screen.isHomeDestination(), onHome)
                 TvNavigationItem("电视", NavigationIcon.Live, screen == TvScreen.Live, onLive)
                 TvNavigationItem("直播", NavigationIcon.PlatformLive, screen == TvScreen.PlatformLive, onPlatformLive)
-                TvNavigationItem("推荐", NavigationIcon.Recommend, screen == TvScreen.AiRecommend, onAiRecommend)
+                TvNavigationItem("搜索", NavigationIcon.Search, screen.searchMode != null, onSearch)
                 Spacer(modifier = Modifier.weight(1f))
                 TvNavigationItem("设置", NavigationIcon.Settings, screen == TvScreen.Settings, onSettings)
             }
@@ -245,7 +246,7 @@ private enum class NavigationIcon(val glyph: String) {
     Home("\uE608"),
     Live("\uEB34"),
     PlatformLive("\uE6E6"),
-    Recommend("\uEB7D"),
+    Search(""),
     Settings("\uE6F0"),
 }
 
@@ -258,6 +259,12 @@ private fun NavigationGlyph(
     label: String,
 ) {
     val iconSize = LocalTvLayout.current.navigationIconSize
+    if (icon == NavigationIcon.Search) {
+        Box(Modifier.semantics { contentDescription = label }) {
+            SearchToolbarGlyph(SearchToolbarIcon.Search, tint, iconSize)
+        }
+        return
+    }
     val originalFontSize = if (icon == NavigationIcon.Live) 22 else 26
     val glyphSize = (originalFontSize * (iconSize.value / 24f)).sp
     Text(

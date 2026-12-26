@@ -125,7 +125,6 @@ private fun HomeShortcuts(actions: TvBoxViewModel, firstActionModifier: Modifier
     ) {
         HomeShortcut("历史", 1, HomeIcon.History, actions::openHistory, firstActionModifier)
         HomeShortcut("搜索", 2, HomeIcon.Search, actions::openSearch)
-        HomeShortcut("AI 推荐", 3, HomeIcon.Recommend, actions::openAiRecommend)
         HomeShortcut("电视", 4, HomeIcon.Tv, actions::openLive)
         HomeShortcut("直播", 5, HomeIcon.Live, actions::openPlatformLive)
         HomeShortcut("设置", 6, HomeIcon.Settings, actions::openSettings)
@@ -375,7 +374,6 @@ private enum class HomeIcon(val data: String) {
     Play("M8 4.5L20 12 8 19.5Z"),
     History("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2"),
     Search("M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5l4.5 4.5"),
-    Recommend("M11 2l2.4 6.6L20 11l-6.6 2.4L11 20l-2.4-6.6L2 11l6.6-2.4ZM19.5 16v6m-3-3h6"),
     Tv("M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 17v4m-4 0h8"),
     Live("M5 5h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM16 10l5-3v10l-5-3M8 9.5l4 2.5-4 2.5z"),
     Settings("M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM19 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"),

@@ -7,16 +7,16 @@ import org.junit.Test
 class OutroSkipTest {
     @Test fun creditsAreOffByDefaultAndCanBeOverriddenPerTitle() {
         val defaults = AppSettings()
-        assertEquals(0, defaults.outroSkipSeconds("source", 1))
+        val key = PlaybackSkipTitle(null, listOf("source:1"))
+        assertEquals(0, defaults.outroSkipSeconds(key))
         val global = defaults.copy(defaultOutroSkipSeconds = 60)
-        val key = outroSkipKey("source", 1)
         val disabledForTitle = global.withOutroSkipOverride(key, 0)
-        assertEquals(0, disabledForTitle.outroSkipSeconds("source", 1))
-        assertEquals(60, disabledForTitle.outroSkipSeconds("source", 2))
+        assertEquals(0, disabledForTitle.outroSkipSeconds(key))
+        assertEquals(60, disabledForTitle.outroSkipSeconds(PlaybackSkipTitle(null, listOf("source:2"))))
         val custom = global.withOutroSkipOverride(key, 45)
-        assertEquals(45, custom.outroSkipSeconds("source", 1))
-        assertEquals(60, custom.withOutroSkipOverride(key, null).outroSkipSeconds("source", 1))
-        assertEquals(MAX_OUTRO_SKIP_SECONDS, global.withOutroSkipOverride(key, 999).outroSkipSeconds("source", 1))
+        assertEquals(45, custom.outroSkipSeconds(key))
+        assertEquals(60, custom.withOutroSkipOverride(key, null).outroSkipSeconds(key))
+        assertEquals(MAX_OUTRO_SKIP_SECONDS, global.withOutroSkipOverride(key, 999).outroSkipSeconds(key))
     }
 
     @Test fun skipsToNextEpisodeOnceAtCutoffThenRearmsForNextMedia() {

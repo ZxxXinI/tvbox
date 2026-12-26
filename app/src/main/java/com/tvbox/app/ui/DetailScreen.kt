@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -216,11 +215,11 @@ private fun ClassicDetailHeader(
     val metadata = listOf("主演" to movie.actor, "导演" to movie.director, "地区" to movie.area, "语言" to movie.language)
     val clipped = remember(movie.name, movie.description, metadata) { mutableStateMapOf<String, Boolean>() }
     val buttons: @Composable () -> Unit = {
-        Button(onClick = onPlay, modifier = Modifier.focusRequester(playFocus), enabled = canPlay) { Text("立即播放") }
+        SettingsActionButton("立即播放", onPlay, enabled = canPlay, modifier = Modifier.focusRequester(playFocus))
         if (clipped.values.any { it }) {
-            SettingsActionButton("展开全文", onExpand, selected = true, modifier = Modifier.focusRequester(expandFocus))
+            SettingsActionButton("展开全文", onExpand, modifier = Modifier.focusRequester(expandFocus))
         }
-        Button(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) { Text("返回") }
+        SettingsActionButton("返回", onBack, modifier = Modifier.focusRequester(backFocus))
     }
     Column {
         Row(Modifier.fillMaxWidth()) {

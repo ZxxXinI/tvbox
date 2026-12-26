@@ -2,15 +2,12 @@ package com.tvbox.app.domain
 
 const val MAX_OUTRO_SKIP_SECONDS = 600
 
-fun outroSkipKey(apiLineId: String, movieId: Int): String = "$apiLineId:$movieId"
-
-fun AppSettings.outroSkipSeconds(apiLineId: String, movieId: Int): Int =
-    (outroSkipOverrides[outroSkipKey(apiLineId, movieId)] ?: defaultOutroSkipSeconds)
+internal fun AppSettings.outroSkipSeconds(title: PlaybackSkipTitle): Int =
+    (title.overrideIn(outroSkipOverrides) ?: defaultOutroSkipSeconds)
         .coerceIn(0, MAX_OUTRO_SKIP_SECONDS)
 
-fun AppSettings.withOutroSkipOverride(key: String, seconds: Int?): AppSettings = copy(
-    outroSkipOverrides = if (seconds == null) outroSkipOverrides - key
-        else outroSkipOverrides + (key to seconds.coerceIn(0, MAX_OUTRO_SKIP_SECONDS)),
+internal fun AppSettings.withOutroSkipOverride(title: PlaybackSkipTitle, seconds: Int?): AppSettings = copy(
+    outroSkipOverrides = title.update(outroSkipOverrides, seconds?.coerceIn(0, MAX_OUTRO_SKIP_SECONDS)),
 )
 
 internal enum class OutroSkipAction { NextEpisode, Finish }

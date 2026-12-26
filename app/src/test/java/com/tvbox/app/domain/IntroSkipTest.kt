@@ -8,20 +8,20 @@ import org.junit.Test
 
 class IntroSkipTest {
     @Test fun defaultsAndOverridesRoundTripWithoutChangingHistory() {
-        val key = introSkipKey("source", 1)
+        val key = PlaybackSkipTitle(null, listOf("source:1"))
         val global = AppSettings(defaultIntroSkipSeconds = 90)
-        assertEquals(0, AppSettings().introSkipSeconds("source", 1))
-        assertEquals(90, global.introSkipSeconds("source", 1))
+        assertEquals(0, AppSettings().introSkipSeconds(key))
+        assertEquals(90, global.introSkipSeconds(key))
         val disabled = global.withIntroSkipOverride(key, 0)
-        assertEquals(0, disabled.introSkipSeconds("source", 1))
-        assertEquals(90, disabled.introSkipSeconds("other", 1))
+        assertEquals(0, disabled.introSkipSeconds(key))
+        assertEquals(90, disabled.introSkipSeconds(PlaybackSkipTitle(null, listOf("other:1"))))
         val custom = global.withIntroSkipOverride(key, 35)
-        assertEquals(35, custom.introSkipSeconds("source", 1))
-        assertEquals(90, custom.withIntroSkipOverride(key, null).introSkipSeconds("source", 1))
+        assertEquals(35, custom.introSkipSeconds(key))
+        assertEquals(90, custom.withIntroSkipOverride(key, null).introSkipSeconds(key))
         assertEquals(custom.introSkipOverrides,
             Json.decodeFromString<Map<String, Int>>(Json.encodeToString(custom.introSkipOverrides)))
-        assertEquals(600, global.withIntroSkipOverride(key, 900).introSkipSeconds("source", 1))
-        assertEquals(0, global.withIntroSkipOverride(key, -1).introSkipSeconds("source", 1))
+        assertEquals(600, global.withIntroSkipOverride(key, 900).introSkipSeconds(key))
+        assertEquals(0, global.withIntroSkipOverride(key, -1).introSkipSeconds(key))
     }
 
     @Test fun appliesOnceAndManualRewindDoesNotRearm() {
@@ -34,11 +34,24 @@ class IntroSkipTest {
         assertNull(p.target(0, 600_000, true))
     }
 
-    @Test fun resumeAndSourceSwitchNeverSkipEvenAtZero() {
+    @Test fun resumingDoesNotRearmTheIntroEvenAcrossASourceSwitchAtZero() {
         val p = IntroSkipPolicy()
-        p.begin(false, 90)
+        p.onPlaylistLoaded(sameEpisode = false, fromStart = false, seconds = 90)
+        p.onPlaylistLoaded(sameEpisode = true, fromStart = false, seconds = 90)
         assertNull(p.target(0, 600_000, true))
         assertNull(p.target(10_000, 600_000, true))
+    }
+
+    @Test fun anUnplayedIntroSurvivesAFailedSourceButDoesNotRunTwice() {
+        val p = IntroSkipPolicy()
+        p.onPlaylistLoaded(sameEpisode = false, fromStart = true, seconds = 30)
+        assertNull(p.target(0, -1, false))
+        p.onPlaylistLoaded(sameEpisode = true, fromStart = false, seconds = 60)
+        assertEquals(30_000L, p.target(0, 600_000, true))
+        p.onPlaylistLoaded(sameEpisode = true, fromStart = false, seconds = 60)
+        assertNull(p.target(0, 600_000, true))
+        p.onPlaylistLoaded(sameEpisode = false, fromStart = true, seconds = 60)
+        assertEquals(60_000L, p.target(0, 600_000, true))
     }
 
     @Test fun waitsForTimelineAndIgnoresShortOrUnseekableMedia() {

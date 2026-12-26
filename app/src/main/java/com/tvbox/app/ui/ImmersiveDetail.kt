@@ -142,7 +142,6 @@ private fun ImmersiveDetailContent(state: TvBoxUiState, actions: TvBoxViewModel,
                         SettingsActionButton(
                             text = if (resume == null) "立即播放" else resumeEpisode?.let { "继续$it" } ?: "继续观看",
                             enabled = resume != null || source?.episodes?.isNotEmpty() == true,
-                            selected = true,
                             onClick = {
                                 if (resume == null) actions.openPlayer(state.selectedSourceIndex, state.selectedEpisodeIndex)
                                 else actions.resumeHistory(resume, state.detailReturnScreen)

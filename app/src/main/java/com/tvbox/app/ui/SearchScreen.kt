@@ -20,7 +20,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,25 +66,24 @@ import com.tvbox.app.ui.components.ErrorState
 import com.tvbox.app.ui.components.LoadingState
 import com.tvbox.app.ui.components.LocalShowShortcutKeyHints
 import com.tvbox.app.ui.components.MoviePosterCard
-import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvLayout
 
 @Composable
-fun SearchScreen(
+internal fun TitleSearchContent(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
+    entryFocus: FocusRequester,
+    tabsFocus: FocusRequester,
+    autoFocus: Boolean,
+    onEditingFocus: (Boolean) -> Unit,
 ) {
     val grid = rememberLazyGridState()
     val returnFocus = rememberReturnFocus()
     val searchButtonFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LifecycleStartEffect(actions) {
-        onStopOrDispose { actions.clearSearchTitleSuggestions() }
-    }
     var handledPhoneNonce by rememberSaveable { mutableIntStateOf(0) }
-    if (state.phoneSearchDialogVisible) PhoneSearchDialog(state, actions)
     LaunchedEffect(state.phoneSearchCompletedNonce, state.phoneSearchDialogVisible,
         state.searchResults.isNotEmpty(), state.searchLoading) {
         if (state.phoneSearchCompletedNonce == 0 || state.phoneSearchCompletedNonce == handledPhoneNonce ||
@@ -117,7 +115,9 @@ fun SearchScreen(
             savedQuery = state.searchQuery
         }
     }
-    RestoreGridFocus(returnFocus, grid, state.searchResults.mapIndexed { index, item -> "${item.apiLineId}:${item.id}" to index })
+    if (autoFocus) {
+        RestoreGridFocus(returnFocus, grid, state.searchResults.mapIndexed { index, item -> "${item.apiLineId}:${item.id}" to index })
+    }
     val onEdit: (TextFieldValue) -> Unit = { value ->
         if (value.text != fieldValue.text) actions.editSearchQuery(value.text)
         fieldValue = value
@@ -130,18 +130,17 @@ fun SearchScreen(
             }
         }
     }
-    PageSurface { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            if (state.appSettings.deviceMode == DeviceMode.Television && maxWidth >= 600.dp && maxHeight >= 310.dp) {
-                TvSearchLayout(
-                    state, actions, fieldValue, { edit -> onEdit(edit(fieldValue)) }, onSuggestion,
-                    searchButtonFocus, returnFocus, grid,
-                )
-            } else {
-                TouchSearchLayout(
-                    state, actions, fieldValue, onEdit, onSuggestion, searchButtonFocus, returnFocus, grid,
-                )
-            }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (state.appSettings.deviceMode == DeviceMode.Television && maxWidth >= 600.dp && maxHeight >= 190.dp) {
+            TvSearchLayout(
+                state, actions, fieldValue, { edit -> onEdit(edit(fieldValue)) }, onSuggestion,
+                searchButtonFocus, returnFocus, grid, entryFocus, tabsFocus, autoFocus,
+            )
+        } else {
+            TouchSearchLayout(
+                state, actions, fieldValue, onEdit, onSuggestion, searchButtonFocus, returnFocus, grid,
+                entryFocus, tabsFocus, onEditingFocus,
+            )
         }
     }
 }
@@ -156,6 +155,9 @@ private fun TouchSearchLayout(
     searchButtonFocus: FocusRequester,
     returnFocus: ReturnFocus,
     grid: LazyGridState,
+    entryFocus: FocusRequester,
+    tabsFocus: FocusRequester,
+    onEditingFocus: (Boolean) -> Unit,
 ) {
     val inputFocus = remember { FocusRequester() }
     val firstSuggestionFocus = remember { FocusRequester() }
@@ -166,18 +168,14 @@ private fun TouchSearchLayout(
     val showSuggestions = suggestions.isNotEmpty() && inputWidth > 0 && !state.phoneSearchDialogVisible
     val hintSlotHeight = if (LocalShowShortcutKeyHints.current) (16 * state.appSettings.fontScale.typographyScale).dp else 0.dp
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("搜索", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-            SearchActionButton(text = "返回", onClick = actions::goBack, singleLine = true)
-        }
-        Spacer(modifier = Modifier.height(18.dp))
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SearchIconButton(
-                SearchToolbarIcon.Qr, actions::openPhoneSearchDialog, Modifier.width(52.dp),
+                SearchToolbarIcon.Qr, actions::openPhoneSearchDialog,
+                Modifier.width(52.dp).focusRequester(entryFocus).focusProperties { up = tabsFocus },
                 height = 56.dp, hintSlotHeight = hintSlotHeight,
             )
             OutlinedTextField(
@@ -185,6 +183,8 @@ private fun TouchSearchLayout(
                 onValueChange = onEdit,
                 modifier = Modifier.weight(1f)
                     .focusRequester(inputFocus)
+                    .focusProperties { up = tabsFocus }
+                    .onFocusChanged { onEditingFocus(it.hasFocus) }
                     .onGloballyPositioned {
                         inputLeft = it.positionInParent().x.toInt()
                         inputWidth = it.size.width
@@ -199,7 +199,8 @@ private fun TouchSearchLayout(
                 keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
             )
             SearchIconButton(
-                SearchToolbarIcon.Search, actions::submitSearch, Modifier.width(52.dp).focusRequester(searchButtonFocus),
+                SearchToolbarIcon.Search, actions::submitSearch,
+                Modifier.width(52.dp).focusRequester(searchButtonFocus).focusProperties { up = tabsFocus },
                 height = 56.dp, hintSlotHeight = hintSlotHeight, enabled = !state.searchLoading,
             )
         }
@@ -235,6 +236,7 @@ internal fun SearchResultsPane(
     tvColumns: Int? = null,
     entryFocus: FocusRequester? = null,
     leftFocus: (() -> FocusRequester)? = null,
+    upFocus: FocusRequester? = null,
 ) {
     val progress = state.searchTotalSources.takeIf { it > 0 }?.let { total ->
         buildString {
@@ -254,6 +256,7 @@ internal fun SearchResultsPane(
                     onClick = actions::retrySearch,
                     modifier = Modifier.focusRequester(entryFocus).focusProperties {
                         left = leftFocus?.invoke() ?: FocusRequester.Default
+                        if (upFocus != null) up = upFocus
                     },
                 )
             }
@@ -284,8 +287,11 @@ internal fun SearchResultsPane(
                         if (entryFocus != null && index == grid.firstVisibleItemIndex.coerceAtMost(lastFirstVisibleIndex)) {
                             cardModifier = cardModifier.focusRequester(entryFocus)
                         }
-                        if (leftFocus != null && tvColumns != null && index % tvColumns == 0) {
-                            cardModifier = cardModifier.focusProperties { left = leftFocus() }
+                        if (tvColumns != null) {
+                            cardModifier = cardModifier.focusProperties {
+                                if (leftFocus != null && index % tvColumns == 0) left = leftFocus()
+                                if (upFocus != null && index < tvColumns) up = upFocus
+                            }
                         }
                         MoviePosterCard(
                             movie = movie,

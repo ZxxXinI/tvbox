@@ -2,15 +2,12 @@
 
 const val MAX_INTRO_SKIP_SECONDS = 600
 
-fun introSkipKey(apiLineId: String, movieId: Int): String = "$apiLineId:$movieId"
-
-fun AppSettings.introSkipSeconds(apiLineId: String, movieId: Int): Int =
-    (introSkipOverrides[introSkipKey(apiLineId, movieId)] ?: defaultIntroSkipSeconds)
+internal fun AppSettings.introSkipSeconds(title: PlaybackSkipTitle): Int =
+    (title.overrideIn(introSkipOverrides) ?: defaultIntroSkipSeconds)
         .coerceIn(0, MAX_INTRO_SKIP_SECONDS)
 
-fun AppSettings.withIntroSkipOverride(key: String, seconds: Int?): AppSettings = copy(
-    introSkipOverrides = if (seconds == null) introSkipOverrides - key
-        else introSkipOverrides + (key to seconds.coerceIn(0, MAX_INTRO_SKIP_SECONDS)),
+internal fun AppSettings.withIntroSkipOverride(title: PlaybackSkipTitle, seconds: Int?): AppSettings = copy(
+    introSkipOverrides = title.update(introSkipOverrides, seconds?.coerceIn(0, MAX_INTRO_SKIP_SECONDS)),
 )
 
 // 每次开播拍下设置快照；中途修改不会改变当前集的位置。
@@ -19,6 +16,10 @@ class IntroSkipPolicy {
 
     fun begin(fromStart: Boolean, seconds: Int) {
         pendingSeconds = if (fromStart) seconds.coerceIn(0, MAX_INTRO_SKIP_SECONDS) else 0
+    }
+
+    fun onPlaylistLoaded(sameEpisode: Boolean, fromStart: Boolean, seconds: Int) {
+        if (!sameEpisode || fromStart) begin(fromStart, seconds)
     }
 
     fun cancel() { pendingSeconds = 0 }

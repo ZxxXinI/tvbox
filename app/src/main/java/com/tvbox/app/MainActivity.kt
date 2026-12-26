@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tvbox.app.ui.TvBoxApp
 import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.TvScreen
+import com.tvbox.app.ui.searchModeForKey
 import com.tvbox.app.ui.SearchMenuShortcut
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.ui.theme.TVBoxTheme
@@ -136,6 +137,12 @@ class MainActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN &&
             event.repeatCount > 0 && current.screen == TvScreen.Home
         ) return true
+        if (current.screen == TvScreen.Home && current.homeSourcePicker == null && !current.updateDialogVisible) {
+            searchModeForKey(event.keyCode)?.let { mode ->
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) viewModel.openSearchMode(mode)
+                return true
+            }
+        }
         if (current.screen == TvScreen.Home && current.appSettings.theme == TvTheme.Immersive &&
             current.homeSourcePicker == null && !current.updateDialogVisible
         ) {
@@ -146,8 +153,6 @@ class MainActivity : ComponentActivity() {
                     ({ viewModel.setImmersiveHomeNavigationVisible(!current.immersiveHomeNavigationVisible) })
                 }
                 KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> viewModel::openHistory
-                KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> viewModel::openSearch
-                KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> viewModel::openAiRecommend
                 KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> viewModel::openLive
                 KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> viewModel::openPlatformLive
                 KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> viewModel::openSettings
@@ -196,6 +201,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startInAppSpeechRecognition() {
+        if (viewModel.state.value.screen != TvScreen.AiRecommend) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             viewModel.showAiMessage("当前设备不支持语音识别，请使用文字输入")
             return
@@ -262,6 +268,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleSpeechResults(results: Bundle?) {
+        val current = viewModel.state.value
+        if (current.screen != TvScreen.AiRecommend || !current.aiVoiceListening) return
         val text = results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()

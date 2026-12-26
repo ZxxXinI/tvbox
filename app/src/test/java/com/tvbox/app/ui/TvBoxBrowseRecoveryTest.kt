@@ -1,5 +1,6 @@
 ﻿package com.tvbox.app.ui
 
+import android.view.KeyEvent
 import com.tvbox.app.data.DefaultPlatformLiveRepository
 import com.tvbox.app.data.DoubanHotCategory
 import com.tvbox.app.data.DoubanHotRepository
@@ -27,6 +28,7 @@ import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.AppSettings
 import com.tvbox.app.domain.AiModelConfig
 import com.tvbox.app.domain.AiProviders
+import com.tvbox.app.domain.AiRecommendationItem
 import com.tvbox.app.domain.AiRecommendationResult
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.CustomVideoApiLine
@@ -52,6 +54,9 @@ import com.tvbox.app.domain.PlatformLiveSite
 import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.WatchHistoryItem
+import com.tvbox.app.domain.introSkipSeconds
+import com.tvbox.app.domain.outroSkipSeconds
+import com.tvbox.app.domain.playbackSkipTitle
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -59,6 +64,7 @@ import java.net.URLEncoder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -580,6 +586,105 @@ class TvBoxBrowseRecoveryTest {
     }
 
     @Test
+    fun sharedSearchKeepsBothQueriesAndResultsAndReturnsToAiFromDetails() = runBlocking {
+        val modelCalls = mutableListOf<String>()
+        val matchedMovie = movie()
+        val item = AiRecommendationItem(matchedMovie.name, "", "", "", "Test reason", "", matchedMovie.name)
+        val provider = AiProviders.default
+        val settings = Settings(AppSettings(
+            homeSourcePromptHandled = true,
+            aiModelConfigs = mapOf(provider.id to AiModelConfig("chosen-model", "fixture-key")),
+        ))
+        val ai = object : AiRecommendationRepository {
+            override suspend fun getRecommendations(query: String, userConfig: AiRequestConfig): AiRecommendationResult {
+                modelCalls += query
+                return AiRecommendationResult("Test AI", listOf(item))
+            }
+        }
+        val movies = Movies().apply {
+            search = { _, _ -> flowOf(MultiSourceSearchUpdate(listOf(matchedMovie), 1, 1, 1)) }
+            detail = { _, _ -> flowOf(MovieDetailUpdate(matchedMovie, 1, 1)) }
+        }
+        withViewModel(movies = movies, ai = ai, settings = settings) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openSearchMode(SearchMode.Title)
+            vm.editSearchQuery("Show 7")
+            vm.submitSearch()
+            vm.await { it.searchResults.isNotEmpty() && !it.searchLoading }
+            assertTrue(modelCalls.isEmpty())
+
+            vm.openSearchMode(SearchMode.Ai)
+            assertEquals(PhoneSearchMode.AiRecommend, vm.state.value.phoneSearchMode)
+            vm.submitAiRecommendation("Fast mystery")
+            vm.await { it.aiResults.isNotEmpty() && !it.aiLoading }
+            vm.openSearchMode(SearchMode.Title)
+            assertEquals(PhoneSearchMode.Search, vm.state.value.phoneSearchMode)
+            assertEquals("Show 7", vm.state.value.searchQuery)
+            assertEquals(listOf(matchedMovie), vm.state.value.searchResults)
+            vm.openSearchMode(SearchMode.Ai)
+            assertEquals("Fast mystery", vm.state.value.aiQuery)
+            assertEquals(item, vm.state.value.aiResults.single().recommendation)
+            assertEquals(listOf("Fast mystery"), modelCalls)
+
+            vm.openAiRecommendation(item)
+            val detail = vm.await { it.screen == TvScreen.Detail && it.detailMovie != null }
+            assertEquals(TvScreen.AiRecommend, detail.detailReturnScreen)
+            assertTrue(vm.goBack())
+            assertEquals(SearchMode.Ai, vm.state.value.screen.searchMode)
+            assertEquals(item, vm.state.value.aiResults.single().recommendation)
+        }
+    }
+
+    @Test
+    fun changingSearchTabsClosesQrAndLateAiLookupCannotOpenDetails() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val allowLookupToFinish = CompletableDeferred<Unit>()
+        val lookupFinished = CompletableDeferred<Unit>()
+        val movies = Movies().apply {
+            keywordLookup = { page ->
+                started.complete(Unit)
+                withContext(NonCancellable) {
+                    allowLookupToFinish.await()
+                    lookupFinished.complete(Unit)
+                    catalog(page)
+                }
+            }
+        }
+        withViewModel(movies = movies) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openSearchMode(SearchMode.Title)
+            vm.openPhoneSearchDialog()
+            vm.await { it.phoneSearchUrl != null }
+            vm.openSearchMode(SearchMode.Ai)
+            assertNull(vm.state.value.phoneSearchSessionMode)
+            assertNull(vm.state.value.phoneSearchUrl)
+
+            vm.openAiRecommendation(AiRecommendationItem("Show 7", "", "", "", "", "", "Show 7"))
+            try {
+                withTimeout(2_000) { started.await() }
+                vm.openSearchMode(SearchMode.Title)
+            } finally {
+                allowLookupToFinish.complete(Unit)
+            }
+            withTimeout(2_000) { lookupFinished.await() }
+            yield()
+            assertEquals(TvScreen.Search, vm.state.value.screen)
+            assertNull(vm.state.value.aiResolvingKeyword)
+            assertNull(vm.state.value.detailMovie)
+        }
+    }
+
+    @Test
+    fun remoteNumberKeysReachSearchTabsWithoutReassigningOtherShortcuts() {
+        assertEquals(SearchMode.Title, searchModeForKey(KeyEvent.KEYCODE_2))
+        assertEquals(SearchMode.Title, searchModeForKey(KeyEvent.KEYCODE_NUMPAD_2))
+        assertEquals(SearchMode.Ai, searchModeForKey(KeyEvent.KEYCODE_3))
+        assertEquals(SearchMode.Ai, searchModeForKey(KeyEvent.KEYCODE_NUMPAD_3))
+        assertNull(searchModeForKey(KeyEvent.KEYCODE_4))
+        assertNull(TvScreen.Home.searchMode)
+    }
+
+    @Test
     fun cinemaPlatformLiveUsesItsOwnNavigationAndHomeKeepsTheAppRail() {
         val browsing = TvBoxUiState(
             screen = TvScreen.PlatformLive,
@@ -1050,6 +1155,37 @@ class TvBoxBrowseRecoveryTest {
     }
 
     @Test
+    fun autoSwitchKeepsTheShowsSkipSettingsAndMapsTheSameEpisode() = runBlocking {
+        val primary = playlist(apiLine.id)
+        val backup = playlist("backup").copy(episodes = playlist("backup").episodes.reversed(), movieId = 42)
+        val show = movie(sources = listOf(primary, backup)).copy(year = "2024")
+        val repository = Movies().apply { detail = { _, _ -> flow { emit(MovieDetailUpdate(show, 2, 2)) } } }
+        val stored = Settings(
+            AppSettings(homeSourcePromptHandled = true, playbackAgentAutoSwitchEnabled = true),
+        )
+        withViewModel(movies = repository, settings = stored) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openDetail(show.id, show.apiLineId)
+            vm.await { it.detailMovie != null }
+            vm.openPlayer(0, 1)
+            vm.updateMovieIntroSkipSeconds(30)
+            vm.updateMovieOutroSkipSeconds(45)
+            vm.consumeIntroStartRequest(vm.state.value.currentPlaybackKey())
+
+            val decision = vm.switchToNextPlayableSource(setOf(0), 3_000L, true)
+            assertTrue(decision.switched)
+            val playing = vm.state.value
+            assertEquals(1, playing.playerSourceIndex)
+            assertEquals(4, playing.playerEpisodeIndex)
+            assertEquals(3_000L, playing.playerStartPositionMs)
+            assertFalse(playing.playerCanSkipIntro)
+            val openedFromBackup = show.copy(id = 42, apiLineId = "backup").playbackSkipTitle()
+            assertEquals(30, playing.appSettings.introSkipSeconds(openedFromBackup))
+            assertEquals(45, playing.appSettings.outroSkipSeconds(openedFromBackup))
+        }
+    }
+
+    @Test
     fun resumeWaitsForLateSourcesAndPreservesPositionAndHistoryIdentityWhilePaused() = runBlocking {
         val releaseBackup = CompletableDeferred<Unit>()
         val backup = playlist("backup").copy(episodes = playlist("backup").episodes.reversed(), movieId = 42)
@@ -1303,6 +1439,7 @@ class TvBoxBrowseRecoveryTest {
         var detail: (String, Int) -> Flow<MovieDetailUpdate> = { _, _ -> emptyFlow() }
         var resume: suspend (String, Int) -> Movie? = { _, _ -> null }
         var search: (String, Boolean) -> Flow<MultiSourceSearchUpdate> = { _, _ -> emptyFlow() }
+        var keywordLookup: (suspend (Int) -> PagedMovies)? = null
 
         override fun updateCustomApiLines(customApiLines: List<ApiLine>) {
             customLines = customApiLines
@@ -1313,7 +1450,8 @@ class TvBoxBrowseRecoveryTest {
         override suspend fun getCategories(apiLineId: String) = listOf(category)
         override suspend fun getCachedHomePage(apiLineId: String, previewTypeIds: List<Int>?) =
             cachedHomePage?.takeIf { it.apiLine.id == apiLineId && previewTypeIds == null }
-        override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?) = catalog(page)
+        override suspend fun getMovies(apiLineId: String, page: Int, typeId: Int?, keyword: String?) =
+            if (!keyword.isNullOrBlank()) keywordLookup?.invoke(page) ?: catalog(page) else catalog(page)
         override suspend fun getMoviesByTypeIds(
             apiLineId: String,
             page: Int,

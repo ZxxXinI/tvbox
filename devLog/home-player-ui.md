@@ -1,5 +1,21 @@
 ﻿# Home / Player UI - 2026-06-30
 
+## 2026-12-26 11:55 - 详情页操作按钮统一焦点样式
+
+- DetailScreen.kt：默认/影院主题宽屏右上角的「立即播放」「展开全文」「返回」统一复用 SettingsActionButton，常态深色、聚焦时绿色，保留禁用、文字溢出判断、触屏布局与返回行为。
+- ImmersiveDetail.kt：沉浸主题详情页的播放/继续观看主按钮不再常亮，和其余两个操作共享同一焦点样式。全量单测和 Release 关键 Lint 通过，未做设备视觉复测。
+
+## 2026-12-26 11:18 - 历史页右上角按钮改为焦点高亮
+
+- `app/src/main/java/com/tvbox/app/ui/TvBoxApp.kt`：历史页标题栏的「清空历史」与「返回」复用 `SettingsActionButton`。未聚焦使用深色底，聚焦才以绿色区分；空历史禁用清空、清空二次确认及返回焦点维持原行为。
+- `:app:compileDebugKotlin` 通过；未安装、未打包、未发布。
+
+## 2026-12-26 11:05 - 搜索双标签与首页入口统一
+
+- `SearchWorkspace.kt`、`SearchScreen.kt`、`TvSearchLayout.kt`、`SearchIconButton.kt`：增加统一搜索页与「片名搜索 / AI 推荐」标签。保留 TV 的等宽首排、遥控器键盘、纯文字联想、海报结果、扫码和触屏输入；上键可回标签，标签确认/下键可进内容。
+- `MainActivity.kt`、`TvBoxApp.kt`、`DefaultHome.kt`、`ImmersiveHome.kt`、`components/Common.kt`：三种主题不再单独展示 AI 入口。首页遥控 2、3 保留直达，搜索内非文字编辑时可按数字切换；绿色数字遵循全局提示设置，其他快捷键不重排。
+- 两种模式单独保存输入、结果及列表/卡片状态，详情返回原标签并按现有焦点恢复机制定位。当前未进行真机交互验收，未生成 APK。
+
 ## 2026-12-26 10:32 - 搜索工具栏图标与尺寸统一
 
 - `SearchIconButton.kt`、`TvSearchLayout.kt`：扫码及搜索改为二维码、放大镜图标；电视键盘首排五个按钮等宽、等高，图标居中对齐，保留遥控器原导航及绿色菜单键提示开关。图标保留无障碍文字标签。

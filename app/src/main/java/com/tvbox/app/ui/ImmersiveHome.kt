@@ -1,4 +1,4 @@
-package com.tvbox.app.ui
+﻿package com.tvbox.app.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
@@ -509,7 +509,6 @@ private fun ImmersiveTopNavigation(
         "首页" to actions::openHome,
         "历史" to actions::openHistory,
         "搜索" to actions::openSearch,
-        "AI 推荐" to actions::openAiRecommend,
         "电视" to actions::openLive,
         "直播" to actions::openPlatformLive,
         "设置" to actions::openSettings,

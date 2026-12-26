@@ -44,10 +44,10 @@ import com.tvbox.app.data.probeHomeSources
 import com.tvbox.app.domain.AiRecommendationItem
 import com.tvbox.app.domain.AiModelConfig
 import com.tvbox.app.domain.AppSettings
-import com.tvbox.app.domain.introSkipKey
+import com.tvbox.app.domain.inheritPlaybackSkipDefaults
+import com.tvbox.app.domain.playbackSkipTitle
 import com.tvbox.app.domain.withIntroSkipOverride
 import com.tvbox.app.domain.MAX_OUTRO_SKIP_SECONDS
-import com.tvbox.app.domain.outroSkipKey
 import com.tvbox.app.domain.withOutroSkipOverride
 import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.AiProviders
@@ -364,6 +364,7 @@ class TvBoxViewModel(
     private val platformLiveFavoritesMutex = Mutex()
     private val historyWriteMutex = Mutex()
     private var aiJob: Job? = null
+    private var aiLookupJob: Job? = null
     private var updateJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var updateInstallStateJob: Job? = null
@@ -692,6 +693,7 @@ class TvBoxViewModel(
     }
 
     fun openHome() {
+        if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
         _state.update {
             it.copy(
                 screen = TvScreen.Home,
@@ -703,15 +705,20 @@ class TvBoxViewModel(
         if (applyPendingVideoSources()) refreshHome()
     }
 
-    fun openSearch() {
-        _state.update { it.copy(screen = TvScreen.Search, searchError = null) }
-    }
+    fun openSearch() = openSearchMode(SearchMode.Title)
 
-    fun openAiRecommend() {
-        _state.update { it.copy(screen = TvScreen.AiRecommend, aiVoiceListening = false, aiError = null) }
+    fun openAiRecommend() = openSearchMode(SearchMode.Ai)
+
+    internal fun openSearchMode(mode: SearchMode) {
+        val current = _state.value
+        if (current.screen == mode.destination) return
+        if (current.phoneSearchSessionMode != null) closePhoneSearchDialog()
+        cancelAiLookup()
+        _state.update { it.copy(screen = mode.destination, aiVoiceListening = false) }
     }
 
     fun openLive() {
+        if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
         _state.update { state ->
             val opened = state.copy(screen = TvScreen.Live, liveError = null)
             val channel = state.liveChannels.getOrNull(state.liveChannelIndex)
@@ -727,6 +734,7 @@ class TvBoxViewModel(
     }
 
     fun openPlatformLive() {
+        if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
         _state.update {
             it.copy(
                 screen = TvScreen.PlatformLive,
@@ -755,6 +763,7 @@ class TvBoxViewModel(
     }
 
     private fun openSettings(returnTo: TvScreen) {
+        if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
         _state.update { it.copy(screen = TvScreen.Settings, settingsReturnScreen = returnTo, updateError = null) }
         refreshPlaybackHealth()
     }
@@ -1758,8 +1767,8 @@ class TvBoxViewModel(
 
     fun showAiMessage(message: String) {
         _state.update {
+            if (it.screen != TvScreen.AiRecommend) return@update it
             it.copy(
-                screen = TvScreen.AiRecommend,
                 aiLoading = false,
                 aiVoiceListening = false,
                 aiResolvingKeyword = null,
@@ -1770,8 +1779,8 @@ class TvBoxViewModel(
 
     fun startAiVoiceListening() {
         _state.update {
+            if (it.screen != TvScreen.AiRecommend) return@update it
             it.copy(
-                screen = TvScreen.AiRecommend,
                 aiLoading = false,
                 aiVoiceListening = true,
                 aiResolvingKeyword = null,
@@ -1794,6 +1803,7 @@ class TvBoxViewModel(
         }
         val requestQuery = buildAiRecommendationRequest(trimmedQuery, excludedNames)
         aiJob?.cancel()
+        cancelAiLookup()
         aiJob = viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -1806,13 +1816,15 @@ class TvBoxViewModel(
                     aiTitle = if (refreshBatch) "AI 正在换一批" else "AI 正在找片",
                 )
             }
-            runCatching {
+            val result = runCatching {
                 val recommendations = aiRecommendationRepository.getRecommendations(
                     query = requestQuery,
                     userConfig = config,
                 )
                 recommendations.title to recommendations.items.map { AiRecommendationUiItem(recommendation = it) }
-            }.onSuccess { (title, items) ->
+            }
+            currentCoroutineContext().ensureActive()
+            result.onSuccess { (title, items) ->
                 _state.update {
                     it.copy(
                         aiLoading = false,
@@ -1837,44 +1849,52 @@ class TvBoxViewModel(
     }
 
     fun openAiRecommendation(item: AiRecommendationItem) {
+        if (_state.value.screen != TvScreen.AiRecommend) return
         val keyword = item.searchKeyword.ifBlank { item.name }.trim()
         if (keyword.isBlank()) {
             _state.update { it.copy(aiError = "暂无该视频资源") }
             return
         }
-        aiJob?.cancel()
-        aiJob = viewModelScope.launch {
+        aiLookupJob?.cancel()
+        aiLookupJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     aiError = null,
                     aiResolvingKeyword = keyword,
                 )
             }
-            runCatching { findPlayableMovie(item) }
+            val result = runCatching { findPlayableMovie(item) }
+            currentCoroutineContext().ensureActive()
+            if (_state.value.screen != TvScreen.AiRecommend) return@launch
+            result
                 .onSuccess { movie ->
                     if (movie == null) {
                         _state.update {
                             it.copy(
-                                screen = TvScreen.AiRecommend,
                                 aiResolvingKeyword = null,
                                 aiError = "暂无该视频资源",
                             )
                         }
                     } else {
                         _state.update { it.copy(aiResolvingKeyword = null, aiError = null) }
-                        openDetail(movie.id)
+                        openDetail(movie.id, movie.apiLineId)
                     }
                 }
                 .onFailure { error ->
                     _state.update {
                         it.copy(
-                            screen = TvScreen.AiRecommend,
                             aiResolvingKeyword = null,
                             aiError = error.userMessage(),
                         )
                     }
                 }
         }
+    }
+
+    private fun cancelAiLookup() {
+        aiLookupJob?.cancel()
+        aiLookupJob = null
+        _state.update { if (it.aiResolvingKeyword != null) it.copy(aiResolvingKeyword = null) else it }
     }
 
     fun openDoubanHotDetail(item: DoubanHotItem) {
@@ -2312,8 +2332,9 @@ class TvBoxViewModel(
     }
 
     fun updateMovieIntroSkipSeconds(seconds: Int?) {
-        val movie = _state.value.detailMovie ?: return
-        val settings = _state.value.appSettings.withIntroSkipOverride(introSkipKey(movie.apiLineId, movie.id), seconds)
+        val current = _state.value
+        val title = current.detailMovie?.playbackSkipTitle(current.historyResume?.item) ?: return
+        val settings = current.appSettings.withIntroSkipOverride(title, seconds)
         _state.update { it.copy(appSettings = settings) }
         saveSettings(settings)
     }
@@ -2325,8 +2346,19 @@ class TvBoxViewModel(
     }
 
     fun updateMovieOutroSkipSeconds(seconds: Int?) {
-        val movie = _state.value.detailMovie ?: return
-        val settings = _state.value.appSettings.withOutroSkipOverride(outroSkipKey(movie.apiLineId, movie.id), seconds)
+        val current = _state.value
+        val title = current.detailMovie?.playbackSkipTitle(current.historyResume?.item) ?: return
+        val settings = current.appSettings.withOutroSkipOverride(title, seconds)
+        _state.update { it.copy(appSettings = settings) }
+        saveSettings(settings)
+    }
+
+    internal fun migrateCurrentPlaybackSkipSettings() {
+        val current = _state.value
+        if (current.screen != TvScreen.Player || !current.appSettingsLoaded) return
+        val title = current.detailMovie?.playbackSkipTitle(current.historyResume?.item) ?: return
+        val settings = current.appSettings.inheritPlaybackSkipDefaults(title)
+        if (settings == current.appSettings) return
         _state.update { it.copy(appSettings = settings) }
         saveSettings(settings)
     }
@@ -2774,7 +2806,6 @@ class TvBoxViewModel(
                 playerEpisodeIndex = target.episodeIndex,
                 selectedEpisodeIndex = target.episodeIndex,
                 playerStartPositionMs = target.positionMs,
-                playerCanSkipIntro = false,
                 playerPlayWhenReady = target.playWhenReady,
             )
         }
@@ -2883,6 +2914,7 @@ class TvBoxViewModel(
                 true
             }
             TvScreen.Search, TvScreen.History, TvScreen.AiRecommend -> {
+                if (current.screen == TvScreen.AiRecommend) cancelAiLookup()
                 _state.update { it.copy(screen = TvScreen.Home) }
                 true
             }

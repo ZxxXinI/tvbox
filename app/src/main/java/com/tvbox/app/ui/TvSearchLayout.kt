@@ -60,8 +60,11 @@ internal fun TvSearchLayout(
     searchFocus: FocusRequester,
     returnFocus: ReturnFocus,
     grid: LazyGridState,
+    entryFocus: FocusRequester,
+    tabsFocus: FocusRequester,
+    autoFocus: Boolean,
 ) {
-    val controls = remember(searchFocus) { List(4) { FocusRequester() } + searchFocus }
+    val controls = remember(searchFocus, entryFocus) { listOf(entryFocus) + List(3) { FocusRequester() } + searchFocus }
     val keyboard = remember { searchKeyRows.map { row -> List(row.length) { FocusRequester() } } }
     val focusRows = remember(controls, keyboard) { listOf(controls) + keyboard }
     val firstLetter = keyboard.first().first()
@@ -77,8 +80,8 @@ internal fun TvSearchLayout(
         else -> FocusRequester.Cancel
     }
     val menuHint = LocalShowShortcutKeyHints.current
-    LaunchedEffect(Unit) {
-        if (returnFocus.lastKey == null && !state.phoneSearchDialogVisible) firstLetter.requestPlayerControlFocus()
+    LaunchedEffect(autoFocus) {
+        if (autoFocus && returnFocus.lastKey == null && !state.phoneSearchDialogVisible) firstLetter.requestPlayerControlFocus()
     }
 
     fun adjacentRow(row: Int, index: Int, adjacent: Int): FocusRequester {
@@ -93,7 +96,7 @@ internal fun TvSearchLayout(
         return Modifier.focusRequester(focus)
             .onFocusChanged { if (it.isFocused) previousLeft = focus }
             .focusProperties {
-                up = adjacentRow(row, index, row - 1)
+                up = if (row == 0) tabsFocus else adjacentRow(row, index, row - 1)
                 down = adjacentRow(row, index, row + 1)
                 left = keys.getOrNull(index - 1) ?: FocusRequester.Cancel
                 right = keys.getOrNull(index + 1) ?: rightEntry
@@ -101,8 +104,6 @@ internal fun TvSearchLayout(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Text("搜索", style = MaterialTheme.typography.headlineLarge)
-        Spacer(Modifier.height(12.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val compactHeight = maxHeight < 380.dp
             val compactWidth = maxWidth < 840.dp
@@ -169,7 +170,7 @@ internal fun TvSearchLayout(
                                     (if (index == 0) Modifier.focusRequester(firstSuggestion) else Modifier)
                                         .fillMaxWidth().focusProperties {
                                             left = previousLeft
-                                            if (index == 0) up = FocusRequester.Cancel
+                                            if (index == 0) up = tabsFocus
                                             if (last) down = if (hasResultEntry) firstResult else FocusRequester.Cancel
                                         },
                                     minHeight = if (compactHeight) 34.dp else 44.dp,
@@ -188,6 +189,7 @@ internal fun TvSearchLayout(
                     SearchResultsPane(
                         state, actions, returnFocus, grid, Modifier.weight(1f).fillMaxWidth(),
                         tvColumns = columns, entryFocus = firstResult, leftFocus = { previousLeft },
+                        upFocus = if (suggestions.isNotEmpty()) firstSuggestion else tabsFocus,
                     )
                 }
             }

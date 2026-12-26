@@ -15,6 +15,7 @@ import com.tvbox.app.domain.VideoDecoderMode
 import com.tvbox.app.domain.VideoScaleMode
 import com.tvbox.app.domain.MAX_INTRO_SKIP_SECONDS
 import com.tvbox.app.domain.MAX_OUTRO_SKIP_SECONDS
+import com.tvbox.app.domain.normalizedSkipOverrides
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -63,12 +64,12 @@ class SharedAppSettingsRepository(context: Context) : AppSettingsRepository {
             defaultIntroSkipSeconds = prefs.getInt(KEY_INTRO_SKIP_DEFAULT, 0).coerceIn(0, MAX_INTRO_SKIP_SECONDS),
             introSkipOverrides = runCatching {
                 json.decodeFromString<Map<String, Int>>(prefs.getString(KEY_INTRO_SKIP_OVERRIDES, "{}").orEmpty())
-                    .mapValues { it.value.coerceIn(0, MAX_INTRO_SKIP_SECONDS) }
+                    .normalizedSkipOverrides(MAX_INTRO_SKIP_SECONDS)
             }.getOrDefault(emptyMap()),
             defaultOutroSkipSeconds = prefs.getInt(KEY_OUTRO_SKIP_DEFAULT, 0).coerceIn(0, MAX_OUTRO_SKIP_SECONDS),
             outroSkipOverrides = runCatching {
                 json.decodeFromString<Map<String, Int>>(prefs.getString(KEY_OUTRO_SKIP_OVERRIDES, "{}").orEmpty())
-                    .mapValues { it.value.coerceIn(0, MAX_OUTRO_SKIP_SECONDS) }
+                    .normalizedSkipOverrides(MAX_OUTRO_SKIP_SECONDS)
             }.getOrDefault(emptyMap()),
             tvSources = runCatching {
                 json.decodeFromString<TvSourceSettings>(prefs.getString(KEY_TV_SOURCES, "{}").orEmpty())

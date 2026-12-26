@@ -123,7 +123,7 @@ fun TvBoxApp(
                 AppNavigationRail(
                     screen = state.screen,
                     onHome = actions::openHome,
-                    onAiRecommend = actions::openAiRecommend,
+                    onSearch = actions::openSearch,
                     onLive = actions::openLive,
                     onPlatformLive = actions::openPlatformLive,
                     onSettings = actions::openSettings,
@@ -139,7 +139,6 @@ fun TvBoxApp(
                         holder = screenStateHolder,
                         state = state,
                         actions = actions,
-                        onStartAiVoiceInput = onStartAiVoiceInput,
                     )
                 }
             }
@@ -148,7 +147,6 @@ fun TvBoxApp(
                 holder = screenStateHolder,
                 state = state,
                 actions = actions,
-                onStartAiVoiceInput = onStartAiVoiceInput,
             )
         }
         val picker = state.homeSourcePicker
@@ -251,26 +249,30 @@ private fun TvBoxScreen(
     holder: SaveableStateHolder,
     state: TvBoxUiState,
     actions: TvBoxViewModel,
-    onStartAiVoiceInput: () -> Unit,
 ) {
-    holder.SaveableStateProvider(state.screen.name) {
-        val showShortcutKeyHints = state.appSettingsLoaded && state.appSettings.showShortcutKeyHints
-        CompositionLocalProvider(LocalShowShortcutKeyHints provides showShortcutKeyHints) {
+    val showShortcutKeyHints = state.appSettingsLoaded && state.appSettings.showShortcutKeyHints
+    CompositionLocalProvider(LocalShowShortcutKeyHints provides showShortcutKeyHints) {
+        val mode = state.screen.searchMode
+        if (mode != null) {
+            SearchWorkspace(mode, state, actions) { entry, tabs, autoFocus, editing ->
+                holder.SaveableStateProvider(mode.destination.name) {
+                    when (mode) {
+                        SearchMode.Title -> TitleSearchContent(state, actions, entry, tabs, autoFocus, editing)
+                        SearchMode.Ai -> AiRecommendContent(state, actions, entry, tabs, autoFocus, editing)
+                    }
+                }
+            }
+        } else holder.SaveableStateProvider(state.screen.name) {
             when (state.screen) {
                 TvScreen.Home -> HomeScreen(state = state, actions = actions)
                 TvScreen.ImmersiveCatalog -> ImmersiveCatalogScreen(state = state, actions = actions)
                 TvScreen.History -> HistoryScreen(state = state, actions = actions)
-                TvScreen.Search -> SearchScreen(state = state, actions = actions)
                 TvScreen.Detail -> DetailScreen(state = state, actions = actions)
                 TvScreen.Player -> PlayerScreen(state = state, actions = actions)
                 TvScreen.Live -> LiveScreen(state = state, actions = actions)
                 TvScreen.PlatformLive -> PlatformLiveScreen(state = state, actions = actions)
                 TvScreen.Settings -> SettingsScreen(state = state, actions = actions)
-                TvScreen.AiRecommend -> AiRecommendScreen(
-                    state = state,
-                    actions = actions,
-                    onStartVoiceInput = onStartAiVoiceInput,
-                )
+                TvScreen.Search, TvScreen.AiRecommend -> Unit // rendered by the shared search workspace
             }
         }
     }
@@ -457,18 +459,6 @@ private fun HomeContent(state: TvBoxUiState, actions: TvBoxViewModel, contentWid
                     AndroidKeyEvent.KEYCODE_NUMPAD_1,
                     -> {
                         actions.openHistory()
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_2,
-                    AndroidKeyEvent.KEYCODE_NUMPAD_2,
-                    -> {
-                        actions.openSearch()
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_3,
-                    AndroidKeyEvent.KEYCODE_NUMPAD_3,
-                    -> {
-                        actions.openAiRecommend()
                         true
                     }
                     AndroidKeyEvent.KEYCODE_4,
@@ -733,15 +723,16 @@ private fun HistoryScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
+                    SettingsActionButton(
+                        text = "清空历史",
                         enabled = state.historyItems.isNotEmpty(),
                         onClick = { confirmClearHistory = true },
-                    ) {
-                        Text("清空历史")
-                    }
-                    Button(onClick = actions::goBack, modifier = Modifier.focusRequester(backFocus)) {
-                        Text("返回")
-                    }
+                    )
+                    SettingsActionButton(
+                        text = "返回",
+                        onClick = actions::goBack,
+                        modifier = Modifier.focusRequester(backFocus),
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(22.dp))

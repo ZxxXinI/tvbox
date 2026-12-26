@@ -1,5 +1,11 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2026-12-26 11:55 - 同一部剧跨线路共享片头、片尾设置
+
+- PlaybackSkipTitle.kt、IntroSkip.kt、OutroSkip.kt 与 AppSettingsRepository.kt：以规范化片名和年份识别跨影视源的同一部作品，不跨不同年份的同名作品共享。年份无法确认时不靠片名合并独立记录；同一详情里的换线仍沿用该作品设置。打开旧记录时迁移已命中的覆盖值，显式使用默认值后不再被其他旧记录覆盖。
+- PlayerScreen.kt、TvBoxViewModel.kt：换线仍恢复同一集和原进度；首次线路在跳过片头前失败时，保留未执行的跳过目标，已经跳过或从历史续播则不会因换线重复跳过。片尾沿用同一作品设置。
+- PlayerSettingsSidebar.kt：片头、片尾均可恢复全局默认值。新增和更新 PlaybackSkipTitleTest.kt、IntroSkipTest.kt、OutroSkipTest.kt、TvBoxBrowseRecoveryTest.kt，覆盖标题共享、旧值迁移与恢复默认、自动换线及跳过状态。246 项单测和 Release 关键 Lint 通过；未做实播复测。
+
 ## 2026-12-26 10:39 - 片尾跳过与搜索工具栏签名 Release 测试包
 
 - 产物 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-outro-skip-search-icons-test-release.apk`，版本 1.5.1（10501），5823120 字节。SHA-256：`fad0c664ace5102c9bbb411973d106bfdf355ad347164674e2f6a2dec54fdc88`。

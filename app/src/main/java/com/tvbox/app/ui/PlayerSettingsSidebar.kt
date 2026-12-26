@@ -244,18 +244,16 @@ private fun SkipSettings(
             row.forEach { preset ->
                 SidebarButton(
                     skipDurationLabel(preset), { draftOverride = preset }, Modifier.weight(1f),
-                    selected = seconds == preset && (part == PlaybackSkipPart.Intro || draftOverride != null),
+                    selected = draftOverride == preset,
                 )
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
-    if (part == PlaybackSkipPart.Outro) {
-        SidebarButton(
-            "使用默认设置", { draftOverride = null }, Modifier.fillMaxWidth(),
-            selected = draftOverride == null,
-        )
-    }
+    SidebarButton(
+        "使用默认设置", { draftOverride = null }, Modifier.fillMaxWidth(),
+        selected = draftOverride == null,
+    )
     SidebarButton("保存", { setting.onSave(draftOverride); onDone() }, Modifier.fillMaxWidth().padding(top = 6.dp), primary = true)
 }
 
