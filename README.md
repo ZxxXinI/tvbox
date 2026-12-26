@@ -214,10 +214,6 @@ app/src/main/java/com/tvbox/app
 
 详细变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 贡献者 / Contributors
-
-- [@cstcood](https://github.com/cstcood) 协助定位部分直播节目使用 MP2 音轨时有画面、没声音的问题，并在 [PR #11](https://github.com/ZxxXinI/tvbox/pull/11) 中补充了 MP2 和 AAC 离线播放测试及测试素材。
-
 ## 🔗 友情链接 / Friends
 
 - [LINUX DO](https://linux.do/) — 新的理想型社区 / A new ideal community
