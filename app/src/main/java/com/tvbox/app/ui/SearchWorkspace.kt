@@ -66,6 +66,23 @@ internal fun SearchWorkspace(
     }
     if (state.phoneSearchDialogVisible) PhoneSearchDialog(state, actions)
 
+    if (state.useMobileLayout) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            MobilePageHeading("搜索")
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                SearchMode.entries.forEach { tab ->
+                    MobileUnderlineTab(tab.label, tab == mode, {
+                        if (tab != mode) actions.openSearchMode(tab)
+                    }, Modifier.weight(1f))
+                }
+            }
+            HorizontalDivider(color = TvColors.Border)
+            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
+                content(entry, activeTab, false) {}
+            }
+        }
+        return
+    }
     PageSurface { padding ->
         BoxWithConstraints(
             Modifier.fillMaxSize().padding(padding).onPreviewKeyEvent { event ->

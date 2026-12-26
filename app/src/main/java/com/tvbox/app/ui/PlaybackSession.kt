@@ -25,8 +25,8 @@ internal class PlaybackSession {
     fun background() { policy.leaveForeground(); revision++ }
     fun interrupt() { policy.interrupt(); revision++ }
     fun pause(player: Player) { policy.pause(); revision++; player.pause() }
-    fun play(player: Player) {
-        if (policy.requestPlay()) { revision++; player.play() }
+    fun play(player: Player? = null) {
+        if (policy.requestPlay()) { revision++; player?.play() }
     }
     fun preparePlayback(player: Player) { player.playWhenReady = canPlay }
 }

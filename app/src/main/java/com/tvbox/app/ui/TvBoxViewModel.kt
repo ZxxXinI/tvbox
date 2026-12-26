@@ -4,6 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tvbox.app.data.AppSettingsRepository
 import com.tvbox.app.BuildConfig
+import com.tvbox.app.data.AiApiEndpoints
+import com.tvbox.app.data.AiModelListResult
+import com.tvbox.app.data.fetchAiModels
+import com.tvbox.app.data.isAiApiKey
+import com.tvbox.app.data.isAiModelId
+import com.tvbox.app.data.resolveCustomAiApiKey
 import com.tvbox.app.data.AiRecommendationRepository
 import com.tvbox.app.data.AppUpdateRepository
 import com.tvbox.app.data.DefaultAiRecommendationRepository
@@ -54,6 +60,7 @@ import com.tvbox.app.domain.AiProviders
 import com.tvbox.app.domain.ApiLine
 import com.tvbox.app.domain.AppUpdate
 import com.tvbox.app.domain.Category
+import com.tvbox.app.domain.CustomAiConfig
 import com.tvbox.app.domain.CustomVideoApiLine
 import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.DoubanHotItem
@@ -105,6 +112,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -325,7 +333,6 @@ class TvBoxViewModel(
     private val playbackHealthRepository: PlaybackHealthRepository = DefaultPlaybackHealthRepositoryPlaceholder(),
     private val historyRepository: HistoryRepository,
     private val platformLiveFavoritesRepository: PlatformLiveFavoritesRepository,
-    private val platformLiveServiceUrl: String = BuildConfig.PLATFORM_LIVE_SERVICE_URL,
     private val localTvFileReader: suspend (String) -> Pair<String, List<LiveChannel>> = {
         error("当前设备无法读取文件路径。")
     },
@@ -359,8 +366,8 @@ class TvBoxViewModel(
     private var activeTvSourceForm: PhoneFormServer? = null
     private var platformLiveJob: Job? = null
     private var platformLiveResolveJob: Job? = null
-    private var platformLiveRecoveryCount = 0
     private var platformLiveRecoveryInProgress = false
+    private var deviceLiveRefreshedDuringRecovery = false
     private val platformLiveFavoritesMutex = Mutex()
     private val historyWriteMutex = Mutex()
     private var aiJob: Job? = null
@@ -743,11 +750,7 @@ class TvBoxViewModel(
                 platformLiveStream = null,
             )
         }
-        if (platformLiveServiceUrl.isBlank()) {
-            _state.update {
-                it.copy(platformLiveError = "测试服务未配置，请使用 TVBOX_PLATFORM_LIVE_SERVICE_URL 构建 APK")
-            }
-        } else if (_state.value.platformLiveSites.isEmpty()) {
+        if (_state.value.platformLiveSites.isEmpty()) {
             loadPlatformLiveSites()
         } else {
             returnToPlatformLiveBrowse()
@@ -1435,6 +1438,50 @@ class TvBoxViewModel(
         closeAiConfigDialog(stopOnly = false)
     }
 
+    internal fun saveAiConfigurationFromDevice(
+        providerId: String, apiBaseUrl: String, modelId: String, typedKey: String,
+    ): String? {
+        val current = _state.value
+        val provider = AiProviders.find(current.appSettings.aiProviderId)
+        if (current.screen != TvScreen.Settings || !current.useMobileLayout || provider.id != providerId) {
+            return "配置已切换，请重新打开。"
+        }
+        val model = modelId.trim()
+        if (!model.isAiModelId()) return "请选择模型，或填写有效的模型 ID。"
+        val settings = current.appSettings
+        val updated = if (provider.isCustom) {
+            val endpoints = AiApiEndpoints.parse(apiBaseUrl) ?: return "请填写有效的 HTTP 或 HTTPS API 地址。"
+            val apiKey = resolveCustomAiApiKey(typedKey, settings.customAiConfig, endpoints)
+                ?: return "请填写此地址的有效 API Key。"
+            settings.copy(customAiConfig = CustomAiConfig(endpoints.baseUrl, model, apiKey))
+        } else {
+            val apiKey = typedKey.trim().ifEmpty { settings.aiModelConfigs[provider.id]?.apiKey.orEmpty() }
+            if (!apiKey.isAiApiKey()) return "请填写有效的 API Key。"
+            settings.copy(aiModelConfigs = settings.aiModelConfigs + (provider.id to AiModelConfig(model, apiKey)))
+        }
+        saveSettings(updated)
+        _state.update { it.copy(appSettings = updated, aiError = null) }
+        return null
+    }
+
+    internal suspend fun loadCustomAiModelsFromDevice(apiBaseUrl: String, typedKey: String): AiModelListResult {
+        val current = _state.value
+        if (current.screen != TvScreen.Settings || !current.useMobileLayout ||
+            !AiProviders.find(current.appSettings.aiProviderId).isCustom
+        ) return AiModelListResult(error = "配置已切换，请重新打开。")
+        val endpoints = AiApiEndpoints.parse(apiBaseUrl)
+            ?: return AiModelListResult(error = "请填写有效的 HTTP 或 HTTPS API 地址。")
+        val apiKey = resolveCustomAiApiKey(typedKey, current.appSettings.customAiConfig, endpoints)
+            ?: return AiModelListResult(error = "请填写此地址的有效 API Key。")
+        return fetchAiModels(endpoints, apiKey)
+    }
+
+    internal fun addVideoApiFromDevice(lineName: String, apiUrl: String): String? {
+        val current = _state.value
+        if (current.screen != TvScreen.Settings || !current.useMobileLayout) return "配置已关闭，请重新打开。"
+        return applyCustomVideoApi(lineName, apiUrl)
+    }
+
     fun openVideoApiConfigDialog() {
         closeVideoApiConfigDialog(stopOnly = true)
         lateinit var server: PhoneFormServer
@@ -1447,9 +1494,17 @@ class TvBoxViewModel(
                     ) {
                         PhoneFormSubmission.Inactive("电视已离开此配置会话，请重新扫码。")
                     } else {
-                        applyCustomVideoApiFromPhone(submittedName, submittedUrl)?.let {
-                            PhoneFormSubmission.Invalid(it)
-                        } ?: PhoneFormSubmission.Accepted
+                        val error = applyCustomVideoApi(submittedName, submittedUrl)
+                        if (error != null) PhoneFormSubmission.Invalid(error) else {
+                            _state.update {
+                                it.copy(
+                                    videoApiConfigServerUrl = null,
+                                    videoApiConfigServerError = null,
+                                    videoApiConfigSavedMessage = "已添加视频接口：${submittedName.trim()}",
+                                )
+                            }
+                            PhoneFormSubmission.Accepted
+                        }
                     }
                 }
             },
@@ -1527,7 +1582,7 @@ class TvBoxViewModel(
         }
     }
 
-    private fun applyCustomVideoApiFromPhone(lineName: String, apiUrl: String): String? {
+    private fun applyCustomVideoApi(lineName: String, apiUrl: String): String? {
         val normalizedName = lineName.trim()
         val normalizedUrl = normalizeMacCmsApiUrl(apiUrl)
             ?: return "请输入 http:// 或 https:// 开头的 MacCms 接口地址。"
@@ -1544,19 +1599,15 @@ class TvBoxViewModel(
         val customLines = (currentSettings.customVideoApiLines
             .filterNot { it.id == customLine.id || it.baseUrl.equals(customLine.baseUrl, ignoreCase = true) } +
             customLine)
-        val settings = currentSettings.copy(
-            homeApiLineId = customLine.id,
-            customVideoApiLines = customLines,
-        )
-        applyVideoSourceSettings(settings)
-        _state.update {
-            it.copy(
-                videoApiConfigServerUrl = null,
-                videoApiConfigServerError = null,
-                videoApiConfigSavedMessage = "已添加视频接口：${customLine.name}",
-            )
-        }
+        applyVideoSourceSettings(currentSettings.copy(customVideoApiLines = customLines), keepCurrentHome = true)
         return null
+    }
+
+    internal fun setCustomVideoSourceAsHome(sourceId: String) {
+        val current = _state.value
+        if (current.screen == TvScreen.Settings && current.appSettingsLoaded &&
+            current.appSettings.customVideoApiLines.any { it.id == sourceId }
+        ) updateHomeApiLine(sourceId)
     }
 
     fun setDefaultVideoSources(enabled: Boolean) {
@@ -1579,13 +1630,21 @@ class TvBoxViewModel(
         applyVideoSourceSettings(settings.copy(customVideoApiLines = remaining))
     }
 
-    private fun applyVideoSourceSettings(requested: AppSettings) {
-        searchJob?.cancel()
-        doubanHotResolveJob?.cancel()
-        homeSourceProbeJob?.cancel()
+    private fun applyVideoSourceSettings(requested: AppSettings, keepCurrentHome: Boolean = false) {
         repository.updateCustomApiLines(requested.customVideoApiLines.toApiLines())
         repository.setDefaultApiLinesEnabled(requested.useDefaultVideoSources)
         val lines = repository.apiLines
+        val current = _state.value
+        // Adding an unrelated source doesn't invalidate the active feed or change a saved preference,
+        // including when the active feed is temporarily using a fallback.
+        if (keepCurrentHome && lines.any { it.id == current.selectedApiLineId }) {
+            saveSettings(requested)
+            _state.update { it.copy(apiLines = lines, appSettings = requested) }
+            return
+        }
+        searchJob?.cancel()
+        doubanHotResolveJob?.cancel()
+        homeSourceProbeJob?.cancel()
         val homeId = lines.firstOrNull { it.id == requested.homeApiLineId }?.id
             ?: lines.firstOrNull()?.id.orEmpty()
         val settings = requested.copy(homeApiLineId = homeId)
@@ -2532,7 +2591,7 @@ class TvBoxViewModel(
                 platformLiveRoomQuery = "",
                 platformLiveRoomPage = 1,
                 platformLiveRoomPageCount = 1,
-                platformLiveLoading = platformLiveServiceUrl.isNotBlank(),
+                platformLiveLoading = true,
                 platformLiveLoadingMore = false,
                 platformLiveLoadMoreFailed = false,
                 platformLiveError = null,
@@ -2648,7 +2707,7 @@ class TvBoxViewModel(
                 platformLiveRoomIndex = 0,
                 platformLiveRoomPage = 1,
                 platformLiveRoomPageCount = 1,
-                platformLiveLoading = platformLiveServiceUrl.isNotBlank(),
+                platformLiveLoading = true,
                 platformLiveLoadingMore = false,
                 platformLiveError = null,
                 platformLiveLoadMoreFailed = false,
@@ -2752,42 +2811,40 @@ class TvBoxViewModel(
         resolvePlatformLiveRoom(forceRefresh = true)
     }
 
+    internal fun stopStalledKuaishou(expected: ResolvedPlatformLiveStream) {
+        _state.update { state ->
+            if (state.screen != TvScreen.PlatformLive || state.platformLiveDestination != PlatformLiveDestination.Player ||
+                state.platformLiveStream !== expected || state.platformLiveRooms.getOrNull(state.platformLiveRoomIndex)?.site != "kuaishou"
+            ) state else state.copy(
+                platformLiveStream = null,
+                platformLiveError = "快手直播画面未能持续播放，平台可能需要安全验证。按确认重试",
+            )
+        }
+    }
+
     fun recoverPlatformLiveChannel() {
         val state = _state.value
+        if (state.screen != TvScreen.PlatformLive || state.platformLiveDestination != PlatformLiveDestination.Player ||
+            platformLiveRecoveryInProgress || state.platformLiveResolving
+        ) return
         val stream = state.platformLiveStream ?: run {
-            reconnectPlatformLiveChannel()
-            return
-        }
-        if (platformLiveRecoveryInProgress || state.platformLiveResolving) return
-
-        if (platformLiveRecoveryCount < PLATFORM_LIVE_RETRY_PER_LINE) {
-            val retryCount = platformLiveRecoveryCount
-            platformLiveRecoveryCount++
-            platformLiveRecoveryInProgress = true
-            viewModelScope.launch {
-                if (retryCount == PLATFORM_LIVE_RETRY_PER_LINE - 1) {
-                    delay(PLATFORM_LIVE_SECOND_RETRY_DELAY_MS)
-                }
-                resolvePlatformLiveRoom(
-                    forceRefresh = true,
-                    candidateIndex = stream.activeCandidateIndex,
-                    isRecovery = true,
-                )
-            }
+            if (state.platformLiveError == null) reconnectPlatformLiveChannel()
             return
         }
 
-        platformLiveRecoveryCount = 0
-        if (stream.activeCandidateIndex < stream.candidates.lastIndex) {
-            _state.update {
-                it.copy(
-                    platformLiveError = null,
-                    platformLiveStream = stream.withActiveCandidate(stream.activeCandidateIndex + 1),
-                )
+        when (com.tvbox.app.domain.nextDeviceLiveRecovery(
+            stream.activeCandidateIndex, stream.candidates.size, deviceLiveRefreshedDuringRecovery,
+        )) {
+            com.tvbox.app.domain.DeviceLiveRecovery.NextCandidate -> _state.update {
+                it.copy(platformLiveError = null, platformLiveStream = stream.withActiveCandidate(stream.activeCandidateIndex + 1))
             }
-        } else {
-            _state.update {
-                it.copy(platformLiveError = "全部 CDN 线路均播放失败，请稍后重试")
+            com.tvbox.app.domain.DeviceLiveRecovery.RefreshOnce -> {
+                deviceLiveRefreshedDuringRecovery = true
+                platformLiveRecoveryInProgress = true
+                resolvePlatformLiveRoom(forceRefresh = true, isRecovery = true)
+            }
+            com.tvbox.app.domain.DeviceLiveRecovery.Stop -> _state.update {
+                it.copy(platformLiveError = "本机取流：平台返回的线路均播放失败，按确认重试", platformLiveStream = null)
             }
         }
     }
@@ -3358,17 +3415,6 @@ class TvBoxViewModel(
     }
 
     private fun loadPlatformLiveSites() {
-        val serviceUrl = platformLiveServiceUrl
-        if (serviceUrl.isBlank()) {
-            _state.update {
-                it.copy(
-                    screen = TvScreen.PlatformLive,
-                    platformLiveLoading = false,
-                    platformLiveError = "测试服务未配置，请使用 TVBOX_PLATFORM_LIVE_SERVICE_URL 构建 APK",
-                )
-            }
-            return
-        }
         platformLiveJob?.cancel()
         platformLiveResolveJob?.cancel()
         platformLiveJob = viewModelScope.launch {
@@ -3383,7 +3429,7 @@ class TvBoxViewModel(
                     platformLiveStream = null,
                 )
             }
-            runCatching { platformLiveRepository.getSites(serviceUrl) }
+            runCatching { platformLiveRepository.getSites() }
                 .onSuccess { sites ->
                     currentCoroutineContext().ensureActive()
                     if (_state.value.screen != TvScreen.PlatformLive ||
@@ -3431,8 +3477,6 @@ class TvBoxViewModel(
     }
 
     private fun loadPlatformLiveCategories(site: PlatformLiveSite) {
-        val serviceUrl = platformLiveServiceUrl
-        if (serviceUrl.isBlank()) return
         platformLiveJob?.cancel()
         platformLiveJob = viewModelScope.launch {
             _state.update {
@@ -3440,7 +3484,7 @@ class TvBoxViewModel(
                     it.copy(platformLiveLoading = true, platformLiveError = null)
                 }
             }
-            runCatching { platformLiveRepository.getCategoryTree(serviceUrl, site.id) }
+            runCatching { platformLiveRepository.getCategoryTree(site.id) }
                 .onSuccess { tree ->
                     currentCoroutineContext().ensureActive()
                     val current = _state.value
@@ -3477,9 +3521,7 @@ class TvBoxViewModel(
 
     private fun loadPlatformLiveRooms(category: PlatformLiveCategory, reset: Boolean, maxPages: Int = 1) {
         val state = _state.value
-        val serviceUrl = platformLiveServiceUrl
         val site = state.platformLiveSelectedSite ?: return
-        if (serviceUrl.isBlank()) return
         val startPage = if (reset) 1 else state.platformLiveRoomPage + 1
         fun TvBoxUiState.isCurrentCategory() = screen == TvScreen.PlatformLive &&
             (platformLiveDestination == PlatformLiveDestination.Rooms ||
@@ -3498,7 +3540,7 @@ class TvBoxViewModel(
             }
             for (page in startPage until (startPage + maxPages)) {
                 val result = try {
-                    platformLiveRepository.getRooms(serviceUrl, site.id, category.id, page)
+                    platformLiveRepository.getRooms(site.id, category.id, page)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -3546,13 +3588,11 @@ class TvBoxViewModel(
         candidateIndex: Int = 0,
         isRecovery: Boolean = false,
     ) {
-        val serviceUrl = platformLiveServiceUrl
         val state = _state.value
         val room = state.platformLiveRooms.getOrNull(state.platformLiveRoomIndex) ?: return
-        if (serviceUrl.isBlank()) return
         if (!isRecovery) {
-            platformLiveRecoveryCount = 0
             platformLiveRecoveryInProgress = false
+            deviceLiveRefreshedDuringRecovery = false
         }
         platformLiveResolveJob?.cancel()
         platformLiveResolveJob = viewModelScope.launch {
@@ -3565,7 +3605,7 @@ class TvBoxViewModel(
                     it.copy(platformLiveResolving = true, platformLiveError = null, platformLiveStream = null)
                 }
             }
-            runCatching { platformLiveRepository.resolve(serviceUrl, room, forceRefresh) }
+            runCatching { platformLiveRepository.resolve(room, forceRefresh) }
                 .onSuccess { stream ->
                     currentCoroutineContext().ensureActive()
                     _state.update {
@@ -3723,7 +3763,7 @@ private fun normalizeMacCmsApiUrl(rawUrl: String): String? {
         return null
     }
     val withoutQuery = trimmed.substringBefore('?').substringBefore('#').trimEnd('/')
-    if (withoutQuery.length <= "http://".length) return null
+    if (withoutQuery.toHttpUrlOrNull() == null) return null
     return "$withoutQuery/"
 }
 
@@ -3733,8 +3773,6 @@ private fun customVideoApiLineId(baseUrl: String): String {
 
 private const val NO_VIDEO_SOURCES = "没有启用的影视源，请前往「设置 → 视频接口」添加接口或开启默认影视源"
 private const val PLATFORM_LIVE_SEARCH_PAGES_PER_BATCH = 5
-private const val PLATFORM_LIVE_RETRY_PER_LINE = 2
-private const val PLATFORM_LIVE_SECOND_RETRY_DELAY_MS = 1_000L
 
 private class DefaultAppUpdateRepositoryPlaceholder : AppUpdateRepository {
     override suspend fun checkForUpdate(currentVersionCode: Long): AppUpdate? = null

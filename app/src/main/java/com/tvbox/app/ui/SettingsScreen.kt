@@ -45,6 +45,7 @@ private const val OPEN_SOURCE_PROJECT_URL = "https://github.com/ZxxXinI/tvbox"
 
 private enum class SettingsEditor {
     Device, Theme, Font, Intro, Outro, PlaybackBuffer, Decoder, Statistics, ClearStatistics, Provider, VideoSources,
+    MobileVideoApi, MobileAi,
 }
 
 @Composable
@@ -55,16 +56,22 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     val workspaceFocus = remember { SettingsWorkspaceFocus() }
     val advancedEntryFocus = remember { FocusRequester() }
     val fromAi = state.settingsReturnScreen == TvScreen.AiRecommend
+    val mobile = state.useMobileLayout
+    var mobilePage by remember(mobile, fromAi) {
+        mutableStateOf<MobileSettingsPage?>(if (mobile && fromAi) MobileSettingsPage.Ai else null)
+    }
     var category by remember { mutableStateOf(if (fromAi) SettingsCategory.Ai else SettingsCategory.Appearance) }
     var advancedPlayback by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<SettingsEditor?>(null) }
     val dismiss = { editor = null }
+    val openAiEditor = { if (mobile) editor = SettingsEditor.MobileAi else actions.openAiConfigDialog() }
     val homeSourceFocus = remember { FocusRequester() }
     val tvSourcesFocus = remember { FocusRequester() }
     val videoSourcesFocus = remember { FocusRequester() }
     var videoSourcesOpened by remember { mutableStateOf(false) }
-    LaunchedEffect(editor == SettingsEditor.VideoSources) {
-        if (editor == SettingsEditor.VideoSources) {
+    val managingVideoSources = editor == SettingsEditor.VideoSources || editor == SettingsEditor.MobileVideoApi
+    LaunchedEffect(managingVideoSources) {
+        if (managingVideoSources) {
             videoSourcesOpened = true
         } else if (videoSourcesOpened) {
             videoSourcesOpened = false
@@ -72,6 +79,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         }
     }
     LaunchedEffect(Unit) {
+        if (mobile) return@LaunchedEffect
         if (fromAi) workspaceFocus.content.requestPlayerControlFocus()
         else workspaceFocus.category(category).requestPlayerControlFocus()
     }
@@ -126,6 +134,18 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         return
     }
 
+    if (mobile && editor == SettingsEditor.MobileVideoApi) {
+        val backToSources = { editor = SettingsEditor.VideoSources }
+        BackHandler(onBack = backToSources)
+        MobileVideoApiForm(actions, backToSources)
+        return
+    }
+    if (mobile && editor == SettingsEditor.MobileAi) {
+        BackHandler(onBack = dismiss)
+        key(provider.id) { MobileAiConfigForm(provider, settings, actions, dismiss) }
+        return
+    }
+
     when (editor) {
         SettingsEditor.VideoSources -> {
             if (state.videoApiConfigDialogVisible) {
@@ -133,7 +153,9 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             } else {
                 VideoSourceManager(
                     sources = settings.customVideoApiLines,
-                    onAdd = actions::openVideoApiConfigDialog,
+                    homeSourceId = settings.homeApiLineId,
+                    onAdd = { if (mobile) editor = SettingsEditor.MobileVideoApi else actions.openVideoApiConfigDialog() },
+                    onSetHome = actions::setCustomVideoSourceAsHome,
                     onDelete = actions::removeCustomVideoSource,
                     onClose = dismiss,
                 )
@@ -144,7 +166,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
             SettingsChoices(
                 "设备模式", DeviceMode.entries, settings.deviceMode, DeviceMode::displayName, dismiss,
                 onSelect = actions::updateDeviceMode,
-                description = "系统识别为${detectedMode.displayName}，播放以你的选择为准。",
+                description = "系统识别为${detectedMode.displayName}，界面和播放以你的选择为准。",
                 optionDetail = DeviceMode::description,
             )
         }
@@ -227,33 +249,39 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                 dismissButton = { SettingsActionButton("取消", backToStatistics) },
             )
         }
-        null -> Unit
+        SettingsEditor.MobileVideoApi, SettingsEditor.MobileAi, null -> Unit
     }
 
     if (state.aiConfigDialogVisible) AiConfigDialog(state, actions)
 
-    BackHandler(enabled = advancedPlayback && editor == null) { advancedPlayback = false }
+    val backFromCategory = {
+        when {
+            advancedPlayback -> advancedPlayback = false
+            mobilePage != null && !fromAi -> mobilePage = null
+            else -> actions.goBack()
+        }
+        Unit
+    }
+    BackHandler(enabled = (advancedPlayback || mobilePage != null) && editor == null) { backFromCategory() }
+    val activeMobilePage = mobilePage
+    if (mobile && activeMobilePage == null) {
+        MobileSettingsIndex(settings.deviceMode, onDevice = { editor = SettingsEditor.Device }) { page ->
+            category = page.category
+            mobilePage = page
+            advancedPlayback = false
+        }
+        return
+    }
     val contentEntry = Modifier.focusRequester(workspaceFocus.content)
-    SettingsWorkspace(
-        category = category,
-        title = if (advancedPlayback) "高级播放设置" else category.label,
-        advancedPlayback = advancedPlayback,
-        focus = workspaceFocus,
-        showKeyHints = state.appSettingsLoaded && settings.showShortcutKeyHints,
-        onCategory = { next ->
-            if (next != category) {
-                category = next
-                advancedPlayback = false
-            }
-        },
-        onBack = { if (advancedPlayback) advancedPlayback = false else actions.goBack() },
-    ) {
+    val settingsContent: @Composable ColumnScope.() -> Unit = {
         when (category) {
             SettingsCategory.Appearance -> {
-                SettingsRow("设备模式", settings.deviceMode.displayName, modifier = contentEntry) {
-                    editor = SettingsEditor.Device
+                if (!mobile) {
+                    SettingsRow("设备模式", settings.deviceMode.displayName, modifier = contentEntry) {
+                        editor = SettingsEditor.Device
+                    }
+                    SettingsDivider()
                 }
-                SettingsDivider()
                 SettingsRow("界面主题", settings.theme.displayName) { editor = SettingsEditor.Theme }
                 SettingsDivider()
                 SettingsRow("字体大小", settings.fontScale.displayName) { editor = SettingsEditor.Font }
@@ -361,68 +389,95 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                 SettingsDivider()
                 if (provider.isCustom) {
                     val config = settings.customAiConfig
-                    SettingsRowContent(
+                    if (mobile) SettingsRow("API 地址", config?.apiBaseUrl ?: "未配置", valueMaxLines = 2, onClick = openAiEditor)
+                    else SettingsRowContent(
                         "API 地址", config?.apiBaseUrl ?: "未配置", enabled = true, input = Modifier, valueMaxLines = 2,
                     ) {}
                     SettingsDivider()
-                    SettingsRowContent("模型", config?.modelId ?: "未选择", enabled = true, input = Modifier) {}
+                    if (mobile) SettingsRow("模型", config?.modelId ?: "未选择", onClick = openAiEditor)
+                    else SettingsRowContent("模型", config?.modelId ?: "未选择", enabled = true, input = Modifier) {}
                     SettingsDivider()
                     SettingsRow(
-                        "手机扫码配置",
-                        if (config?.apiKey.isNullOrBlank()) "API Key 未配置" else "API Key 已配置",
-                        onClick = actions::openAiConfigDialog,
+                        if (mobile) "API Key" else "手机扫码配置",
+                        if (mobile) {
+                            if (config?.apiKey.isNullOrBlank()) "未配置" else "已配置"
+                        } else if (config?.apiKey.isNullOrBlank()) "API Key 未配置" else "API Key 已配置",
+                        onClick = openAiEditor,
                     )
                 } else {
                     val config = settings.aiModelConfigs[provider.id]
                     SettingsRow(
                         "模型", config?.modelId.orEmpty().ifBlank { provider.defaultModel },
-                        onClick = actions::openAiConfigDialog,
+                        onClick = openAiEditor,
                     )
                     SettingsDivider()
                     SettingsRow(
                         "API Key", if (config?.apiKey.isNullOrBlank()) "未配置" else "已配置",
-                        onClick = actions::openAiConfigDialog,
+                        onClick = openAiEditor,
                     )
                 }
             }
             SettingsCategory.About -> {
-                SettingsSectionLabel("更新")
-                SettingsSwitchRow(
-                    "启动时检查更新", settings.checkUpdatesOnStartup, actions::updateStartupUpdateCheck,
-                    modifier = contentEntry,
-                )
-                SettingsDivider()
-                SettingsRow(
-                    "立即检查更新", if (state.updateChecking) "检查中" else "v${BuildConfig.VERSION_NAME}",
-                    enabled = !state.updateChecking,
-                ) { actions.checkForAppUpdate(showError = true) }
-                state.updateError?.let {
-                    Text(
-                        it,
-                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                if (activeMobilePage != MobileSettingsPage.About) {
+                    if (!mobile) SettingsSectionLabel("更新")
+                    SettingsSwitchRow(
+                        "启动时检查更新", settings.checkUpdatesOnStartup, actions::updateStartupUpdateCheck,
+                        modifier = contentEntry,
                     )
+                    SettingsDivider()
+                    SettingsRow(
+                        "立即检查更新", if (state.updateChecking) "检查中" else "v${BuildConfig.VERSION_NAME}",
+                        enabled = !state.updateChecking,
+                    ) { actions.checkForAppUpdate(showError = true) }
+                    state.updateError?.let {
+                        Text(
+                            it,
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(12.dp))
-                SettingsSectionLabel("关于")
-                Text(
-                    "QQ群：734624519",
-                    Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                SettingsDivider()
-                SettingsRow("开源项目", OPEN_SOURCE_PROJECT_URL, valueMaxLines = Int.MAX_VALUE) {
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OPEN_SOURCE_PROJECT_URL)))
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, "当前设备无法打开网页，请在浏览器中访问上方地址", Toast.LENGTH_LONG).show()
+                if (activeMobilePage != MobileSettingsPage.Update) {
+                    if (!mobile) {
+                        Spacer(Modifier.height(12.dp))
+                        SettingsSectionLabel("关于")
+                    }
+                    Text(
+                        "QQ群：734624519",
+                        Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    SettingsDivider()
+                    SettingsRow("开源项目", OPEN_SOURCE_PROJECT_URL, valueMaxLines = Int.MAX_VALUE) {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OPEN_SOURCE_PROJECT_URL)))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, "当前设备无法打开网页，请在浏览器中访问上方地址", Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             }
         }
     }
+    val title = if (advancedPlayback) "高级播放设置" else activeMobilePage?.label ?: category.label
+    if (mobile) MobileSettingsDetail(title, backFromCategory, settingsContent)
+    else SettingsWorkspace(
+        category = category,
+        title = title,
+        advancedPlayback = advancedPlayback,
+        focus = workspaceFocus,
+        showKeyHints = state.appSettingsLoaded && settings.showShortcutKeyHints,
+        onCategory = { next ->
+            if (next != category) {
+                category = next
+                advancedPlayback = false
+            }
+        },
+        onBack = backFromCategory,
+        content = settingsContent,
+    )
 }
 
 @Composable

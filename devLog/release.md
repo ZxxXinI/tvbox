@@ -1,5 +1,11 @@
 ﻿# Release - 2026-06-25
 
+## 2026-12-26 17:52 - 准备 TVBox v1.5.2 正式发行
+
+- `app/build.gradle.kts`、`README.md` 更新到 v1.5.2（10502），`CHANGELOG.md` 使用用户确认文案，仅修正重复句号。保留平台直播直连及默认电视清单主备说明，未纳入独立旧 Android 工程。
+- 284 项单测、`lintVitalRelease`、设备测试 APK 编译及签名 Release 构建通过。正式包与往期签名证书一致，Android 9 最低要求、四种 ABI、16 KB 对齐、无测试媒体通过；本轮未安装设备。
+- APK `app/build/outputs/tvbox-release/v1.5.2/TVBox-v1.5.2.apk`，6,003,344 字节，SHA-256 `8d07a3404eb7b6319356b63e54f422d568431df9c87b12c6bbfd6ec4d26e1424`。候选 `update.json` 先用于发布附件，公网校验通过才进入主分支。
+
 ## 2026-12-25 22:27 - TVBox v1.5.1 双平台正式发行
 
 - GitHub/Gitee 标签 `v1.5.1` 指向同一源码 `7285690`；Gitee 使用 `ZAI` Edge 会话上传附件。两平台主分支保留各自历史、文件树一致。

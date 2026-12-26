@@ -1,4 +1,4 @@
-package com.tvbox.app.ui
+﻿package com.tvbox.app.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -23,7 +23,9 @@ import com.tvbox.app.domain.CustomVideoApiLine
 @Composable
 internal fun VideoSourceManager(
     sources: List<CustomVideoApiLine>,
+    homeSourceId: String,
     onAdd: () -> Unit,
+    onSetHome: (String) -> Unit,
     onDelete: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -31,33 +33,52 @@ internal fun VideoSourceManager(
     val rowFocus = remember { FocusRequester() }
     val addFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
-    var pendingId by remember { mutableStateOf<String?>(null) }
+    val setHomeFocus = remember { FocusRequester() }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    var confirmingDelete by remember { mutableStateOf(false) }
     var targetIndex by remember { mutableStateOf<Int?>(null) }
-    val pending = sources.firstOrNull { it.id == pendingId }
+    val selected = sources.firstOrNull { it.id == selectedId }
+    val isHome = selected?.id == homeSourceId
     val restoreIndex = targetIndex?.takeIf { sources.isNotEmpty() }?.coerceAtMost(sources.lastIndex)
+    val back = {
+        when {
+            selected == null -> onClose()
+            confirmingDelete -> confirmingDelete = false
+            else -> selectedId = null
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = { if (pending == null) onClose() else pendingId = null },
-        title = { Text(if (pending == null) "管理自定义影视源" else "删除影视源？") },
+        onDismissRequest = back,
+        title = { Text(when {
+            selected == null -> "管理自定义影视源"
+            confirmingDelete -> "删除影视源？"
+            else -> selected.name
+        }) },
         text = {
-            if (pending != null) {
-                Text("要删除「${pending.name}」吗？")
+            if (selected != null) {
+                if (confirmingDelete) Text("要删除「${selected.name}」吗？")
+                else Column {
+                    if (isHome) Text("当前首页数据源", style = MaterialTheme.typography.bodySmall)
+                    SettingsRow("删除影视源", onClick = { confirmingDelete = true })
+                }
             } else if (sources.isEmpty()) {
                 Text("还没有自定义影视源。")
             } else {
                 Column {
-                    Text("选择一个影视源即可删除", style = MaterialTheme.typography.bodySmall)
+                    Text("选择影视源可设为首页源或删除。", style = MaterialTheme.typography.bodySmall)
                     LazyColumn(Modifier.heightIn(max = 230.dp), state = listState) {
                         itemsIndexed(sources, key = { _, source -> source.id }) { index, source ->
                             SettingsRow(
                                 title = source.name,
-                                value = "删除",
+                                value = if (source.id == homeSourceId) "首页源" else "",
                                 modifier = if (index == restoreIndex) {
                                     Modifier.focusRequester(rowFocus)
                                 } else Modifier,
                                 onClick = {
                                     targetIndex = index
-                                    pendingId = source.id
+                                    selectedId = source.id
+                                    confirmingDelete = false
                                 },
                             )
                         }
@@ -65,9 +86,10 @@ internal fun VideoSourceManager(
                 }
             }
             // Focus the dialog content after it is attached to its own window.
-            LaunchedEffect(pending?.id, sources, restoreIndex) {
+            LaunchedEffect(selected?.id, confirmingDelete, homeSourceId, sources, restoreIndex) {
                 when {
-                    pending != null -> cancelFocus.requestPlayerControlFocus()
+                    selected != null && (confirmingDelete || isHome) -> cancelFocus.requestPlayerControlFocus()
+                    selected != null -> setHomeFocus.requestPlayerControlFocus()
                     restoreIndex == null -> addFocus.requestPlayerControlFocus()
                     else -> {
                         if (listState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) {
@@ -78,19 +100,25 @@ internal fun VideoSourceManager(
                 }
             }
         },
-        dismissButton = if (pending != null) {
-            { SettingsActionButton("取消", { pendingId = null }, modifier = Modifier.focusRequester(cancelFocus)) }
-        } else {
-            { SettingsActionButton("返回", onClose) }
+        dismissButton = {
+            SettingsActionButton(
+                if (confirmingDelete && selected != null) "取消" else "返回",
+                back, modifier = Modifier.focusRequester(cancelFocus),
+            )
         },
         confirmButton = {
-            if (pending == null) {
-                SettingsActionButton("添加影视源", onAdd, modifier = Modifier.focusRequester(addFocus))
-            } else {
-                SettingsActionButton("删除", {
-                    onDelete(pending.id)
-                    pendingId = null
+            when {
+                selected == null -> SettingsActionButton("添加影视源", onAdd, modifier = Modifier.focusRequester(addFocus))
+                confirmingDelete -> SettingsActionButton("删除", {
+                    onDelete(selected.id)
+                    selectedId = null
+                    confirmingDelete = false
                 })
+                !isHome -> SettingsActionButton("设为首页源", {
+                    onSetHome(selected.id)
+                    selectedId = null
+                }, modifier = Modifier.focusRequester(setHomeFocus))
+                else -> Unit
             }
         },
     )

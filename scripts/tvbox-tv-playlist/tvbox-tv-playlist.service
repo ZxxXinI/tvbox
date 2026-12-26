@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh the TVBox default TV playlist
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tvbox-tv-list
+Group=tvbox-tv-list
+ExecStart=/usr/bin/python3 /opt/tvbox-tv-playlist/sync.py
+TimeoutStartSec=90s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/tvbox-tv-playlist

@@ -150,7 +150,7 @@ class DefaultLiveRepository(
         var lastError: Throwable? = null
         sourceUrls.forEach { sourceUrl ->
             try {
-                val channels = fetchTvPlaylist(sourceUrl, liveClient) { parseLiveChannels(it.body.string()) }
+                val channels = fetchTvPlaylist(sourceUrl, defaultPlaylistClient) { parseLiveChannels(it.body.string()) }
                 if (channels.isNotEmpty()) return channels
                 lastError = IOException("直播源未返回可用频道")
             } catch (error: CancellationException) {
@@ -287,10 +287,13 @@ private val liveClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(20, TimeUnit.SECONDS)
     .build()
+// Bound each server attempt so an unreachable primary doesn't hold up the backup.
+private val defaultPlaylistClient = liveClient.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
 private val subscriptionClient = liveClient.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
 private const val MAX_CUSTOM_PLAYLIST_BYTES = 2 * 1024 * 1024L
 
 private val LIVE_SOURCE_URLS = listOf(
+    "http://120.46.147.127/tvbox/result.txt",
     "http://20.205.10.127:8787/tvbox/result.txt",
     "https://tv.iill.top/m3u/Gather",
 )

@@ -22,6 +22,39 @@ import java.util.concurrent.atomic.AtomicReference
 
 class LiveRepositoryTest {
     @Test
+    fun defaultTvPlaylistUsesPrimaryFirstAndFallsBackOnHttpErrorOrEmptyPlaylist() = runBlocking {
+        val primary = AtomicReference(200 to "\uFEFF测试,#genre#\n主源频道,https://example.test/primary")
+        val backupRequests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/primary") { exchange ->
+            val (code, body) = primary.get()
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(code, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/backup") { exchange ->
+            backupRequests.incrementAndGet()
+            val bytes = "测试,#genre#\n备用频道,https://example.test/backup".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val repository = DefaultLiveRepository(listOf("$base/primary", "$base/backup"))
+            assertEquals(listOf("主源频道"), repository.getChannels().map { it.name })
+            assertEquals(0, backupRequests.get())
+            for (response in listOf(503 to "unavailable", 200 to "测试,#genre#")) {
+                primary.set(response)
+                assertEquals(listOf("备用频道"), repository.getChannels().map { it.name })
+            }
+            assertEquals(2, backupRequests.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun catalogKeepsIndividualSourcesAndMergesTheirLinesOnlyInAllChannels() = runBlocking {
         val firstChannel = LiveChannel(7, "央视", "同名频道", listOf(LiveChannelLine("线路1", "https://example.test/a")))
         val alternate = firstChannel.copy(lines = listOf(LiveChannelLine("线路1", "https://example.test/b")))

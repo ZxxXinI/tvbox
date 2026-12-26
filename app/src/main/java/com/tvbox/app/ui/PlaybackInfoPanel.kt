@@ -36,7 +36,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun PlaybackInfoDialog(diagnostics: PlaybackDiagnostics?, mode: VideoDecoderMode, onDismiss: () -> Unit) {
+internal fun PlaybackInfoDialog(
+    diagnostics: PlaybackDiagnostics?,
+    mode: VideoDecoderMode,
+    directInfo: PlaybackInfo? = null,
+    onDismiss: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = MaterialTheme.shapes.large) {
@@ -45,7 +50,7 @@ internal fun PlaybackInfoDialog(diagnostics: PlaybackDiagnostics?, mode: VideoDe
                     Text("播放信息", style = MaterialTheme.typography.titleLarge)
                     ControlButton("返回", onDismiss)
                 }
-                PlaybackInfoContent(diagnostics, mode, Modifier.weight(1f, fill = false).heightIn(max = 460.dp), focus)
+                PlaybackInfoContent(diagnostics, mode, Modifier.weight(1f, fill = false).heightIn(max = 460.dp), focus, directInfo)
             }
         }
         LaunchedEffect(Unit) { focus.requestPlayerControlFocus() }
@@ -58,6 +63,7 @@ internal fun PlaybackInfoContent(
     mode: VideoDecoderMode,
     modifier: Modifier,
     focus: FocusRequester,
+    directInfo: PlaybackInfo? = null,
 ) {
     val info by produceState(diagnostics?.snapshot(), diagnostics) {
         if (diagnostics == null) return@produceState
@@ -86,7 +92,7 @@ internal fun PlaybackInfoContent(
             .padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val snapshot = info
+        val snapshot = directInfo ?: info
         val format = snapshot?.format
         val resolution = format?.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width} × ${it.height}" }
         val codec = when (val mime = format?.sampleMimeType) {

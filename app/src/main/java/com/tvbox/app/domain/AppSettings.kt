@@ -51,7 +51,7 @@ data class CustomTvSource(
 
 enum class DeviceMode(val storageKey: String, val displayName: String, val description: String) {
     Television("tv", "电视模式", "电视和盒子保持横屏，竖屏短剧在横屏窗口中显示。"),
-    Mobile("mobile", "手机模式", "点播按影片比例切换横竖屏，电视直播使用手机布局。"),
+    Mobile("mobile", "手机模式", "浏览页面使用竖屏触控布局，点播按影片比例切换横竖屏。"),
     ;
 
     companion object {

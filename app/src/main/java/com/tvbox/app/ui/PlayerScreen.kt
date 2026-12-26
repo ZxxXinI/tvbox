@@ -507,10 +507,6 @@ fun PlayerScreen(
             activity.requestedOrientation = requested
         }
     }
-    DisposableEffect(activity) {
-        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-    }
-
     LaunchedEffect(playbackSources) {
         val previousEpisodeIndex = player.currentMediaItemIndex
         val previousSource = loadedState.detailMovie?.playSources?.getOrNull(loadedState.playerSourceIndex)

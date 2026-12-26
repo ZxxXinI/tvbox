@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.viewModels
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
@@ -38,6 +39,7 @@ import com.tvbox.app.data.LocalTvSourceFileReader
 import com.tvbox.app.data.DefaultDoubanHotRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.homePageCache
+import com.tvbox.app.data.DefaultPlatformLiveRepository
 import com.tvbox.app.data.DefaultLiveRepository
 import com.tvbox.app.data.createTvSubscriptionCache
 import com.tvbox.app.data.SharedAppSettingsRepository
@@ -51,6 +53,8 @@ import com.tvbox.app.ui.TvBoxViewModel
 import com.tvbox.app.ui.TvScreen
 import com.tvbox.app.ui.searchModeForKey
 import com.tvbox.app.ui.SearchMenuShortcut
+import com.tvbox.app.ui.browseOrientation
+import com.tvbox.app.ui.useMobileLayout
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.ui.theme.TVBoxTheme
 import java.io.File
@@ -112,6 +116,10 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val state = viewModel.state.collectAsStateWithLifecycle().value
+            val orientation = state.browseOrientation()
+            LaunchedEffect(orientation) {
+                if (orientation != null && requestedOrientation != orientation) requestedOrientation = orientation
+            }
             TVBoxTheme(
                 theme = state.appSettings.theme,
                 fontScale = state.appSettings.fontScale,
@@ -143,7 +151,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
-        if (current.screen == TvScreen.Home && current.appSettings.theme == TvTheme.Immersive &&
+        if (!current.useMobileLayout && current.screen == TvScreen.Home && current.appSettings.theme == TvTheme.Immersive &&
             current.homeSourcePicker == null && !current.updateDialogVisible
         ) {
             val action: (() -> Unit)? = when (event.keyCode) {
@@ -505,6 +513,7 @@ private class TvBoxViewModelFactory(
             liveRepository = DefaultLiveRepository(subscriptionCache = createTvSubscriptionCache(activity.applicationContext)),
             liveLinePreferences = LiveLinePreferences(activity.applicationContext),
             historyRepository = SharedHistoryRepository(activity.applicationContext),
+            platformLiveRepository = DefaultPlatformLiveRepository(activity.applicationContext),
             platformLiveFavoritesRepository = SharedPlatformLiveFavoritesRepository(activity.applicationContext),
             localTvFileReader = LocalTvSourceFileReader(activity.applicationContext)::read,
         ) as T

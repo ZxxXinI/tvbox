@@ -1,5 +1,68 @@
 ﻿# 平台直播（斗鱼）- 2026-08-01
 
+## 2026-12-26 16:41 - 虎牙、斗鱼及快手直连修复与设备复测
+
+- 现象：虎牙静态页 FLV 取到短片段后断开，斗鱼元数据缺少直链并有别名跳转，快手遗漏嵌套清晰度信息。
+- `MainActivity.kt`、`PlatformLiveRepository.kt`、`PublicRoomPlayer.kt`、`DevicePlatformLiveResolver.kt`：虎牙移动页和斗鱼公开房间通过设备系统 WebView 取回平台实际选择的播放请求，校验限定站点、房号及媒体路径，12 秒超时或退出后释放。仅使用原生播放器播放，不走自建服务。快手读取 H.264 和 HLS 候选，跳过不支持的 HEVC FLV。
+- `PlatformLiveScreen.kt`、`TvBoxViewModel.kt`：快手已出帧后连续 8 次一秒采样无新增帧时结束卡住的播放，提供手动重试。切房或暂停不延用上次监测。
+- `DevicePlatformLiveResolverTest.kt`、`KuaishouLiveResolverTest.kt`：补充公开线路、受限房间、别名跳转、清晰度及域名边界测试。283 项单测、Release 关键 Lint、签名与对齐通过。
+- 虎牙两房间在 65 秒、50 秒观察窗口内均持续出画，未复现数秒断线；斗鱼数字别名房和普通房均出画。快手解析到候选但实播绿屏、停帧，官方页出现安全验证，未通过实播。抖音与 B 站短时出画。详情见 `app/build/outputs/local-live-repair/验收报告.md`。未对外发布。`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-live-local-repair-test-release.apk`，6003344 字节，SHA-256 `46c3fabadc320ffd960dd7c0e03c1381cb86a91199c4283b35631ca291937488`。
+
+## 2026-12-26 15:59 - 五平台直播端侧直连与签名包 ADB 验收
+
+- 现象：上一版只替换播放地址解析，目录仍依赖我们的服务器，服务不可用时从「直播」入口无法继续。本轮移除主 App 的平台直播服务配置及回退，不影响 OTA、影视、普通电视或旧版本的服务部署。
+- `DevicePlatformLiveDirectory.kt`、`DeviceLiveHttp.kt`、`DeviceLivePageData.kt`：内置斗鱼、虎牙、B 站、抖音、快手入口；分类及房间列表由设备访问平台公开接口或读取公开页面中的静态数据，支持按已知页数继续加载。抖音目前只取公开分类页的首批，不伪造签名请求后续页。虎牙适配真实响应中的整数型浮点分类编号。
+- `PlatformLiveRepository.kt`、`app/build.gradle.kts`、`TvBoxViewModel.kt`：移除 Release 的服务器地址、实验开关及对目录服务的检查，无配置即可打开。Debug 的 `FixturePlatformLiveRepository.kt` 仅保留受控测试夹具。`DevicePlatformLiveResolver.kt` 接收虎牙已下发的 HLS 备线；`PlatformLiveScreen.kt` 给无法起播的房间提供重试入口，未绕过访问限制。
+- `DevicePlatformLiveDirectoryTest.kt` 等：全量 276 项单测、Release 关键 Lint、签名与 16 KB ZIP 对齐通过。`emulator-5554`（Android 9）用不含 TVBox 直播服务配置的独立签名 Release 从首页进入「直播」，五站均展示了真实目录/房间列表。B 站与抖音抽测出画并有连续帧，约十余秒内未观察到中断；虎牙真实房间能出画但反复断流，出现多次 FLV/HLS 换线；斗鱼、快手各抽两个公开房间无可用直链。未验证长时间播放和真实硬件解码。
+- 签名包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-platform-live-no-server-adb-tested-release.apk`，v1.5.1（10501），6003344 字节，SHA-256 `0bbfc869bb89faa0384285220213a4ce7b64967666818fa1cbea242129f0b7ae`。日志及截图位于 `app/build/outputs/device-live-no-server-qa/`。只安装独立 QA 包，未覆盖 5554 上的主 APK，未上传或正式发布。
+
+## 2026-12-26 15:01 - 本机取流换线修复与 ADB 验证
+
+- 现象：上一版只在主机验证部分平台的元数据；播放器沿用逐线多次重取，可能在首条失败线路上反复等待。本次修复先换可用候选再刷新，增加 Android 设备复核。
+- `DeviceLiveRecovery.kt`、`TvBoxViewModel.kt`：实验构建播放失败时先尝试剩余候选，全部失败仅重取一次，再失败停止并提示，手动确认可重新尝试。普通构建保留原换线顺序，增加迟到的重连任务不干扰已切换页面或房间的检查。
+- `DevicePlatformLiveResolver.kt`：兼容抖音直播所有者字段中的房间号及公开直链表；兼容快手带协议名的无后缀地址，不因残留的直播 ID 将明确离线或错误房间误当开播。`PlatformLivePlayback.kt`、`PlatformLiveScreen.kt`：实验构建显式按已解析的协议创建媒体源，无后缀 HLS 不交给普通文件推断；不改既有解码器。
+- `DeviceLiveRecoveryTest.kt`、`DevicePlatformLiveResolverTest.kt`、`DeviceLiveMetadataTest.kt`：全量 272 项单测通过；在 `emulator-5554`（Android 9）安装 `.liveqa` 与 `.liveqa.test` 隔离包。设备未配置直播解析服务时，虎牙 6 条、抖音 16 条、B 站 6 条候选成功；斗鱼和快手各两个样本均未返回可用公开地址。不代表真实房间已经实播或卡顿已解决。
+- ADB 6 项通过：公开元数据检查（要求虎牙、B 站成功，实际抖音也成功），受控 AVC/AAC FLV 解码出帧和退出停止、无效 FLV 回退，以及三项 AAC/MP2 音轨回归。仅受控媒体进入播放器，未播放真实房间。原 `com.tvbox.app` 安装路径不变。记录位于 `app/build/outputs/device-live-adb-qa/`。
+- 签名测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-device-live-resolve-adb-tested-release.apk`，v1.5.1（10501），6003344 字节，SHA-256 `eb6755cdab6645dd3b68a2f9bb824132d5cc26b3f5d2d99a3d14e8a4be6ca9f6`。Release 关键 Lint、正式版同证书和 16 KB 对齐通过。仅隔离 QA 构建用于 ADB 测试；未覆盖安装 Release、未提交、未上传或发布。
+
+## 2026-12-26 14:49 - 五个平台直播本机取流对照包
+
+- 目的：验证改变取流位置能否改善虎牙问题，不改上一版解码、缓冲、屏幕方向和目录逻辑。TVBox 原服务只提供目录和房间列表；测试构建点进房间、重连时在设备请求平台，不调用 `/v1/live/resolve`，失败提示而不回退服务。常规构建仍走既有服务端取流。
+- `app/build.gradle.kts`、`PlatformLiveRepository.kt`、`TvBoxViewModel.kt`、`PlatformLiveScreen.kt`：通过 `-PTVBOX_PLATFORM_LIVE_DEVICE_RESOLVE=true` 启用实验路径，播放器提示「本机取流 · 实验版」。不改线上服务器、OTA 或版本号。
+- `DeviceLiveHttp.kt`、`DeviceLivePageData.kt`、`DevicePlatformLiveResolver.kt`：在客户端读取各站公开房间数据或播放接口，只接收平台已下发的候选链接；限制请求域名、响应大小和时间，换房间可取消网络请求，不执行网页脚本、不携带服务端账号、不处理需要登录、验证或额外权限的线路，不复制 Simple Live 源码。抖音支持静态首屏数据文本记录，B 站保留平台的原始查询串。
+- `DevicePlatformLiveResolverTest.kt`：覆盖五站受控响应、不向服务端兜底、过滤非平台域名、拒绝受限直播及不执行脚本。270 项全量单测与 Release 关键 Lint 通过。主机使用同一 Kotlin 实现读取真实公开房间的元数据：虎牙和 B 站样本有候选；抖音样本未开播；斗鱼和快手样本无可用的公开线路。没有拉取 CDN 视频，不代表真机实播通过；现有目录服务从本机探测超时，未关闭或改动它。
+- 签名测试包：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-device-live-resolve-test-release.apk`，v1.5.1（10501），6003344 字节，SHA-256 `2e7ef4dfbe66c2acef5f282069cea4e0242e274a946cb484c37963d83fb71cf3`，正式版同证书与 16 KB 对齐校验通过。未安装到 5554、未提交或发布。
+
+## 2026-12-26 14:16 - 手机模式平台直播横竖屏
+
+- 现象：平台直播页面原来由外层统一锁定横屏，手机观看竖幅主播时不能切回竖屏。用户确认上版抖音表现正常、虎牙仍有问题，本轮只改显示方向，不继续排查卡顿。
+- `MobileUi.kt`、`PlatformLiveOrientation.kt`、`PlatformLiveScreen.kt`：播放页接管方向。手机等画面尺寸时先保持竖屏，之后根据 Media3 的视频尺寸或独立 FLV 后端上报的格式自动选横竖屏；同房间重连保留上次有效方向，换房间重新判断。轻点画面可手动切换并恢复自动，手动选择只作用于当前房间；退出恢复手机列表竖屏，电视模式保持横屏且不显示切换按钮。未改 IPTV、点播、取流、解码或缓冲。
+- `PlatformLiveOrientationTest.kt`、`MobileUiTest.kt`：覆盖自动选择、无效尺寸、手动优先、电视锁定横屏及列表方向归属。267 项单测、Release 关键 Lint 和签名构建通过，未覆盖安装到 5554，也未验证真机旋转。
+- APK：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-platform-live-orientation-test-release.apk`，v1.5.1（10501），5986960 字节，SHA-256：`60734b4bb496b3887c98c372d38c1d85efbf3a09185913e1c4ef9bce08b376be`。正式版同证书、APK v2 及 16 KB ZIP 对齐校验通过。未提交或发布。
+
+## 2026-12-26 14:05 - 虎牙、抖音独立 HTTP-FLV 播放后端
+
+- 现象：原 Media3 后端增加缓冲后，用户反馈仍然几秒一卡。查阅用户提供的 Simple Live 1.2.1 源码，参考其电视端独立 MediaCodec 后端的架构，未复制 GPL-3.0-only 源码、未带入 Rust/FFmpeg 库。
+- `DirectFlvInput.kt`、`DirectFlvPlayback.kt`：HTTP 读取与解码分线程，复用 Media3 的 FLV 解封装；有界队列交给 Android MediaCodec 解码 AVC/AAC，AudioTrack 输出作为视频同步时钟。首次出帧或画面停滞超时、格式不支持或读流／解码失败时，停止当前后端并回退。日志只记录后端状态、解码器及粗粒度失败原因，不记录完整地址和请求头。
+- `DirectFlvVideo.kt`、`PlatformLiveScreen.kt`、`PlatformLivePlaybackPolicy.kt`、`PlaybackSession.kt`、`PlaybackInfoPanel.kt`：仅虎牙、抖音的 HTTP-FLV 优先走新后端；HLS、其他平台、电视和影视点播保留原播放器。保留遥控切房，后台／焦点中断立即停播，手动恢复时重新取流；播放信息显示当前 MediaCodec 状态和解码器。未改取流服务与弹幕。
+- `FlvAudioClockTest.kt`、`PlatformLivePlaybackPolicyTest.kt`：覆盖同一音频时钟的进度与时间戳跳变，以及新后端的作用范围；全量 264 项单测通过。`DirectFlvPlaybackTest.kt` 使用项目内生成的彩条和静音 AVC/AAC 测试流，确认可连续向 Surface 输出、停止后不再出帧、不支持的输入只请求一次回退。`emulator-5584` 两项新增设备测试和三项既有 MP2/AAC 测试全部通过。未覆盖真实虎牙、抖音房间长播和盒子硬解表现，未操作 5554。
+- APK：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-huya-douyin-direct-flv-test-release.apk`，v1.5.1（10501），5970576 字节，SHA-256：`1c0243a2fe7ff64b36406ee4abcdc70a9ba7347b93c28a59df3f00a0d13ade11`。Release 关键 Lint、正式版同证书、APK v2、16 KB ZIP 对齐及四 ABI 校验通过。测试媒体和工具不进入 Release。未提交或发布。
+
+## 2026-12-26 13:42 - 虎牙、抖音周期性卡顿诊断测试版
+
+- 现象：加缓冲后用户仍反馈卡顿。`emulator-5554` 的已安装包哈希与上一测试包相同，现有日志确认使用 `OMX.google.h264.decoder`，但没有卡顿时的缓冲、掉帧证据，不能直接判定为软解或线路问题。
+- `PlatformLiveStutterTrace.kt`、`PlatformLiveScreen.kt`：仅对虎牙、抖音新增 `TVBoxLiveTrace` 本机诊断，记录协议、线路序号、缓冲停顿、解码器、画面输出／丢弃／跳过帧数和音频供给不足事件。单次播放尝试最多 160 条，不含链接、请求头、房间名或异常原文，也不上传。沿用上一版缓冲和换线策略，不改服务端或弹幕。
+- `PlatformLiveFrameWindow.kt`、`PlatformLiveFrameWindowTest.kt`：统计相邻采样窗口，不将暂停或解码计数重置误记为卡顿；全量 261 项单测、Release 关键 Lint 和签名构建均通过。待使用本包复现后通过 ADB 读 `TVBoxLiveTrace`，本轮未安装该包或验证实播改善。
+- APK：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-live-stutter-diagnostics-test-release.apk`，v1.5.1（10501），5954192 字节，SHA-256：`fc3e0c23a212072379f5653dce25db329325345f1e6ecc0873130e8472819ebf`。正式版同证书、APK v2 与 16 KB ZIP 对齐已校验。未发布。
+
+## 2026-12-26 13:33 - 虎牙、抖音平台直播缓冲优化测试版
+
+- 现象：用户反馈这两个平台看几秒就卡一下，不要求与 Simple Live 做实播对照。此次针对反复缓冲做客户端优化，不预判真实根因。
+- `PlatformLivePlaybackPolicy.kt`、`PlatformLivePlayback.kt`：虎牙、抖音启用流式缓冲 8–20 秒、起播 2.5 秒、恢复 4.5 秒并优先按已缓存时长判断。用格式和后缀显式分流 HLS 与 FLV；HLS 配置 10 秒目标直播偏移并限制至 1 倍速、不加速追边缘。参数是目标而非实际延时保证，其他平台沿用原策略。
+- `PlatformLiveScreen.kt`：恢复流程按当前播放器实例跟踪状态；连续缓冲满 12 秒且仍有播放意图才重新取流，提前恢复则取消计时；明确错误继续走原故障恢复。不调整普通电视、点播、服务器或弹幕。
+- `PlatformLivePlaybackPolicyTest.kt`：覆盖平台作用域、参数约束、无后缀流及带查询参数的格式识别。全量 259 项单测、Release 关键 Lint 和签名构建通过；未安装、未做直播实播或发布。
+- APK：`app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-huya-douyin-stability-test-release.apk`，v1.5.1（10501），5954192 字节，SHA-256：`1bf052eb52ba27bd10594ebca06c3f64b61ce7ab0b3893ca1101a9ed4488f195`。正式版同证书，APK v2、16 KB ZIP 对齐和四 ABI 校验通过。
+
 ## 2026-12-22 - 合并 PR #19、#21 服务端改动
 
 - PR #19：抖音 `a_bogus` 签名改为纯 Python `douyin_sign.py`，`DouyinResolver` 进程内调用，不再为抖音启动 Node 子进程。部署文档同步文件清单，并明确 Node.js 仍用于斗鱼动态签名。

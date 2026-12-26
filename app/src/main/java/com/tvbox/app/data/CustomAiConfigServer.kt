@@ -30,7 +30,7 @@ internal fun customAiConfigServer(
         savedPage = ::aiConfigSavedPage,
         onSubmit = { values ->
             val endpoints = AiApiEndpoints.parse(values["apiBaseUrl"].orEmpty())
-            val apiKey = endpoints?.let { resolveApiKey(values, saved, it) }
+            val apiKey = endpoints?.let { resolveCustomAiApiKey(values["apiKey"].orEmpty(), saved, it) }
             val modelId = values["modelId"].orEmpty().trim()
             when {
                 endpoints == null -> PhoneFormSubmission.Invalid(INVALID_ADDRESS)
@@ -43,7 +43,7 @@ internal fun customAiConfigServer(
         hostProvider = hostProvider,
         dataRoute = PhoneFormDataRoute("/models", nonce) { values ->
             val endpoints = AiApiEndpoints.parse(values["apiBaseUrl"].orEmpty())
-            val apiKey = endpoints?.let { resolveApiKey(values, saved, it) }
+            val apiKey = endpoints?.let { resolveCustomAiApiKey(values["apiKey"].orEmpty(), saved, it) }
             val result = when {
                 endpoints == null -> AiModelListResult(error = INVALID_ADDRESS)
                 apiKey == null -> AiModelListResult(error = INVALID_KEY)
@@ -54,9 +54,8 @@ internal fun customAiConfigServer(
     )
 }
 
-private fun resolveApiKey(values: Map<String, String>, saved: CustomAiConfig?, endpoints: AiApiEndpoints): String? {
-    val typed = values["apiKey"].orEmpty().trim()
-    val apiKey = typed.ifEmpty { saved?.takeIf { it.apiBaseUrl == endpoints.baseUrl }?.apiKey.orEmpty() }
+internal fun resolveCustomAiApiKey(typedKey: String, saved: CustomAiConfig?, endpoints: AiApiEndpoints): String? {
+    val apiKey = typedKey.trim().ifEmpty { saved?.takeIf { it.apiBaseUrl == endpoints.baseUrl }?.apiKey.orEmpty() }
     return apiKey.takeIf { it.isAiApiKey() }
 }
 

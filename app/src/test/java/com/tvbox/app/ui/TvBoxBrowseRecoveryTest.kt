@@ -32,6 +32,8 @@ import com.tvbox.app.domain.AiRecommendationItem
 import com.tvbox.app.domain.AiRecommendationResult
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.CustomVideoApiLine
+import com.tvbox.app.domain.CustomAiConfig
+import com.tvbox.app.domain.DeviceMode
 import com.tvbox.app.domain.CustomTvSource
 import com.tvbox.app.domain.DoubanHotItem
 import com.tvbox.app.domain.HomeCatalogFacets
@@ -147,6 +149,116 @@ class TvBoxBrowseRecoveryTest {
             vm.submitSearch()
             vm.await { it.searchResults.isNotEmpty() }
             assertEquals("AGZZ", vm.state.value.searchQuery)
+        }
+    }
+
+    @Test
+    fun phoneAddsVideoApiWithoutOpeningAScannerOrChangingTheCurrentHome() = runBlocking {
+        val settings = Settings(AppSettings(deviceMode = DeviceMode.Mobile, homeSourcePromptHandled = true, showDoubanHot = false))
+        withViewModel(settings = settings) { vm ->
+            vm.await { it.appSettingsLoaded && it.movies.isNotEmpty() && !it.homeLoading }
+            vm.selectParentCategory(category.id)
+            val before = vm.await { it.selectedParentCategoryId == category.id && it.movies.isNotEmpty() && !it.homeLoading }
+            assertTrue(vm.addVideoApiFromDevice("No page", "https://example.invalid/vod/") != null)
+            vm.openSettings()
+            assertTrue(vm.addVideoApiFromDevice("Malformed", "https://") != null)
+            assertTrue(vm.addVideoApiFromDevice(" ", "https://example.invalid/vod/") != null)
+            assertTrue(vm.state.value.appSettings.customVideoApiLines.isEmpty())
+            assertNull(vm.addVideoApiFromDevice(" Source 1 ", "https://example.invalid/vod/?ac=list"))
+            assertNull(vm.addVideoApiFromDevice("Updated source", "https://example.invalid/vod/"))
+            val source = vm.state.value.appSettings.customVideoApiLines.single()
+            assertEquals("Updated source", source.name)
+            assertEquals("https://example.invalid/vod/", source.baseUrl)
+            assertTrue(vm.state.value.apiLines.any { it.id == source.id })
+            assertEquals(before.appSettings.homeApiLineId, vm.state.value.preferredHomeApiLine?.id)
+            assertEquals(before.selectedApiLineId, vm.state.value.selectedApiLineId)
+            assertEquals(before.selectedParentCategoryId, vm.state.value.selectedParentCategoryId)
+            assertEquals(before.movies, vm.state.value.movies)
+            assertFalse(vm.state.value.videoApiConfigDialogVisible)
+            assertNull(vm.state.value.videoApiConfigServerUrl)
+            withTimeout(2_000L) {
+                while (settings.value.customVideoApiLines != listOf(source)) yield()
+            }
+            assertEquals(before.appSettings.homeApiLineId, settings.value.homeApiLineId)
+            vm.setCustomVideoSourceAsHome(source.id)
+            assertEquals(source.id, vm.state.value.preferredHomeApiLine?.id)
+            withTimeout(2_000L) { while (settings.value.homeApiLineId != source.id) yield() }
+        }
+    }
+
+    @Test
+    fun addingFirstCustomVideoSourceFillsAnEmptyHome() = runBlocking {
+        val settings = Settings(AppSettings(
+            deviceMode = DeviceMode.Mobile, homeSourcePromptHandled = true,
+            useDefaultVideoSources = false, showDoubanHot = false,
+        ))
+        withViewModel(settings = settings) { vm ->
+            vm.await { it.appSettingsLoaded && it.apiLines.isEmpty() }
+            vm.openSettings()
+            assertNull(vm.addVideoApiFromDevice("First", "https://first.invalid/vod/"))
+            val source = vm.state.value.appSettings.customVideoApiLines.single()
+            assertEquals(source.id, vm.state.value.selectedApiLineId)
+            assertEquals(source.id, vm.state.value.preferredHomeApiLine?.id)
+            assertFalse(vm.state.value.appSettings.useDefaultVideoSources)
+        }
+    }
+
+    @Test
+    fun addingACustomSourceDoesNotOverwriteAPreferredSourceWhileUsingAFallback() = runBlocking {
+        val settings = Settings(AppSettings(
+            deviceMode = DeviceMode.Mobile, homeSourcePromptHandled = true, showDoubanHot = false, homeApiLineId = "offline",
+        ))
+        withViewModel(settings = settings) { vm ->
+            val before = vm.await { it.appSettingsLoaded && it.movies.isNotEmpty() && !it.homeLoading }
+            assertEquals(apiLine.id, before.selectedApiLineId)
+            vm.openSettings()
+            assertNull(vm.addVideoApiFromDevice("Another", "https://example.invalid/vod/"))
+            assertEquals("offline", vm.state.value.appSettings.homeApiLineId)
+            assertEquals(before.selectedApiLineId, vm.state.value.selectedApiLineId)
+            assertEquals(before.movies, vm.state.value.movies)
+        }
+    }
+
+    @Test
+    fun phoneAiFormsValidateModelsAndOnlyReuseTheKeyForTheSameEndpoint() = runBlocking {
+        val provider = AiProviders.default
+        val custom = AiProviders.custom
+        val settings = Settings(AppSettings(deviceMode = DeviceMode.Mobile, homeSourcePromptHandled = true))
+        withViewModel(settings = settings) { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openSettings()
+            assertTrue(vm.saveAiConfigurationFromDevice(provider.id, "", "fixture-model", "") != null)
+            assertNull(vm.saveAiConfigurationFromDevice(provider.id, "", "fixture-model", "fixture-key"))
+            assertNull(vm.saveAiConfigurationFromDevice(provider.id, "", "updated-model", ""))
+            assertEquals(AiModelConfig("updated-model", "fixture-key"), vm.state.value.appSettings.aiModelConfigs[provider.id])
+            vm.updateAiProvider(custom.id)
+            val api = "https://example.invalid/v1"
+            assertTrue(vm.saveAiConfigurationFromDevice(provider.id, "", "stale", "wrong") != null)
+            assertNull(vm.saveAiConfigurationFromDevice(custom.id, "$api/chat/completions/", "manual/model", "custom-key"))
+            assertNull(vm.saveAiConfigurationFromDevice(custom.id, "$api/models", "other/model", ""))
+            assertTrue(vm.saveAiConfigurationFromDevice(custom.id, "$api/other", "different/model", "") != null)
+            assertTrue(vm.loadCustomAiModelsFromDevice("$api/other", "").error?.contains("API Key") == true)
+            assertTrue(vm.loadCustomAiModelsFromDevice("file:///tmp/v1", "custom-key").error?.contains("HTTP") == true)
+            val saved = CustomAiConfig(api, "other/model", "custom-key")
+            assertEquals(saved, vm.state.value.appSettings.customAiConfig)
+            assertTrue(vm.state.value.aiConfigured)
+            assertFalse(vm.state.value.aiConfigDialogVisible)
+            assertNull(vm.state.value.aiConfigServerUrl)
+            withTimeout(2_000L) {
+                while (settings.value.customAiConfig != saved) yield()
+            }
+        }
+    }
+
+    @Test
+    fun televisionDoesNotUseThePhoneDirectConfigurationEntryPoints() = runBlocking {
+        withViewModel { vm ->
+            vm.await { it.appSettingsLoaded }
+            vm.openSettings()
+            assertTrue(vm.addVideoApiFromDevice("TV", "https://example.invalid/vod/") != null)
+            assertTrue(vm.saveAiConfigurationFromDevice(AiProviders.default.id, "", "model", "fixture-key") != null)
+            assertTrue(vm.state.value.appSettings.customVideoApiLines.isEmpty())
+            assertTrue(vm.state.value.appSettings.aiModelConfigs.isEmpty())
         }
     }
 
@@ -933,10 +1045,10 @@ class TvBoxBrowseRecoveryTest {
         val liveCategory = PlatformLiveCategory("category", "Category", parent.id, parent.name, "")
         val requests = mutableListOf<Int>()
         val live = object : PlatformLiveRepository by DefaultPlatformLiveRepository() {
-            override suspend fun getCategoryTree(serviceUrl: String, site: String) =
+            override suspend fun getCategoryTree(site: String) =
                 PlatformLiveCategoryTree(listOf(parent), listOf(liveCategory))
 
-            override suspend fun getRooms(serviceUrl: String, site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
+            override suspend fun getRooms(site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
                 requests += page
                 if (requests.size == 2) throw IOException("Page failed")
                 val room = PlatformLiveRoom("$page", site, "$page", "Room $page", "", "", 0, categoryId, "")
@@ -971,10 +1083,10 @@ class TvBoxBrowseRecoveryTest {
         val category = PlatformLiveCategory("arena", "Arena", parent.id, parent.name, "")
         val requests = mutableListOf<Int>()
         val live = object : PlatformLiveRepository by DefaultPlatformLiveRepository() {
-            override suspend fun getCategoryTree(serviceUrl: String, site: String) =
+            override suspend fun getCategoryTree(site: String) =
                 PlatformLiveCategoryTree(listOf(parent), listOf(category))
 
-            override suspend fun getRooms(serviceUrl: String, site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
+            override suspend fun getRooms(site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
                 requests += page
                 assertEquals(category.id, categoryId)
                 val anchor = if (page == 3) "VideoFox" else "Host $page"
@@ -1014,19 +1126,18 @@ class TvBoxBrowseRecoveryTest {
         val secondChild = PlatformLiveCategory("other-child", "Other child", another.id, another.name, "")
         val requests = mutableListOf<Pair<String, String>>()
         val live = object : PlatformLiveRepository by DefaultPlatformLiveRepository() {
-            override suspend fun getSites(serviceUrl: String) = sites
+            override suspend fun getSites() = sites
 
-            override suspend fun getCategoryTree(serviceUrl: String, site: String) =
+            override suspend fun getCategoryTree(site: String) =
                 PlatformLiveCategoryTree(listOf(empty, initial, another), listOf(start, firstChild, secondChild))
 
-            override suspend fun getRooms(serviceUrl: String, site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
+            override suspend fun getRooms(site: String, categoryId: String, page: Int): PlatformLiveRoomsPage {
                 requests += site to categoryId
                 val room = PlatformLiveRoom("$site:$categoryId", site, "room", "Room", "Anchor", "", 0, categoryId, "")
                 return PlatformLiveRoomsPage(page, page, listOf(room))
             }
 
             override suspend fun resolve(
-                serviceUrl: String,
                 room: PlatformLiveRoom,
                 forceRefresh: Boolean,
             ): ResolvedPlatformLiveStream = awaitCancellation()
@@ -1375,7 +1486,6 @@ class TvBoxBrowseRecoveryTest {
                     override suspend fun getFavorites() = emptyList<PlatformLiveRoom>()
                     override suspend fun toggleFavorite(room: PlatformLiveRoom) = listOf(room)
                 },
-                platformLiveServiceUrl = "https://test.invalid/",
                 localTvFileReader = localTvFileReader,
                 phoneSearchHostProvider = { "127.0.0.1" },
                 titleSuggestionRepository = titleSuggestions,

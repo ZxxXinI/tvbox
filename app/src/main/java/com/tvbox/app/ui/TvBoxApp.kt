@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +101,7 @@ import com.tvbox.app.ui.components.LocalShowShortcutKeyHints
 import com.tvbox.app.ui.components.MoviePosterCard
 import com.tvbox.app.ui.components.PageSurface
 import com.tvbox.app.ui.components.PosterImage
+import com.tvbox.app.ui.components.rememberDoubanPosterRequest
 import com.tvbox.app.ui.components.tvFocusScale
 import com.tvbox.app.ui.theme.TvColors
 import com.tvbox.app.ui.theme.TvDimens
@@ -117,8 +120,21 @@ fun TvBoxApp(
     onSaveUpdateApk: (String) -> Unit = {},
 ) {
     val screenStateHolder = rememberSaveableStateHolder()
+    val mobileTab = state.mobileDestination
+    val showMobileBar = mobileTab != null && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val isMobileBrowse = state.useMobileLayout && state.screen != TvScreen.Player && state.screen != TvScreen.Live &&
+        !(state.screen == TvScreen.PlatformLive && state.platformLiveDestination == PlatformLiveDestination.Player)
     Box(modifier = Modifier.fillMaxSize()) {
-        if (state.showCinemaNavigation) {
+        if (isMobileBrowse) {
+            Surface(Modifier.fillMaxSize(), color = TvColors.Background, contentColor = TvColors.TextPrimary) {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        TvBoxScreen(holder = screenStateHolder, state = state, actions = actions)
+                    }
+                    if (mobileTab != null && showMobileBar) MobileNavigationBar(mobileTab, actions)
+                }
+            }
+        } else if (state.showCinemaNavigation && !state.useMobileLayout) {
             Row(modifier = Modifier.fillMaxSize()) {
                 AppNavigationRail(
                     screen = state.screen,
@@ -153,7 +169,9 @@ fun TvBoxApp(
         if (state.screen == TvScreen.Home && picker == null && !state.updateDialogVisible &&
             !state.immersiveHomeNavigationVisible
         ) {
-            HomeExitPrompt(Modifier.align(Alignment.BottomCenter))
+            HomeExitPrompt(Modifier.align(Alignment.BottomCenter).then(
+                if (showMobileBar) Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 52.dp) else Modifier,
+            ))
         }
         if (picker != null) {
             HomeSourcePicker(
@@ -250,19 +268,22 @@ private fun TvBoxScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
-    val showShortcutKeyHints = state.appSettingsLoaded && state.appSettings.showShortcutKeyHints
+    val mobile = state.useMobileLayout
+    val showShortcutKeyHints = state.appSettingsLoaded && state.appSettings.showShortcutKeyHints &&
+        (!mobile || state.screen == TvScreen.Player || state.screen == TvScreen.Live)
+    val statePrefix = if (mobile) "phone:" else ""
     CompositionLocalProvider(LocalShowShortcutKeyHints provides showShortcutKeyHints) {
         val mode = state.screen.searchMode
         if (mode != null) {
             SearchWorkspace(mode, state, actions) { entry, tabs, autoFocus, editing ->
-                holder.SaveableStateProvider(mode.destination.name) {
+                holder.SaveableStateProvider(statePrefix + mode.destination.name) {
                     when (mode) {
                         SearchMode.Title -> TitleSearchContent(state, actions, entry, tabs, autoFocus, editing)
                         SearchMode.Ai -> AiRecommendContent(state, actions, entry, tabs, autoFocus, editing)
                     }
                 }
             }
-        } else holder.SaveableStateProvider(state.screen.name) {
+        } else holder.SaveableStateProvider(statePrefix + state.screen.name) {
             when (state.screen) {
                 TvScreen.Home -> HomeScreen(state = state, actions = actions)
                 TvScreen.ImmersiveCatalog -> ImmersiveCatalogScreen(state = state, actions = actions)
@@ -389,6 +410,10 @@ private fun HomeScreen(
     state: TvBoxUiState,
     actions: TvBoxViewModel,
 ) {
+    if (state.useMobileLayout) {
+        MobileHome(state, actions)
+        return
+    }
     if (state.appSettings.theme == TvTheme.Immersive) {
         ImmersiveHomeScreen(state = state, actions = actions)
         return
@@ -652,6 +677,7 @@ private fun HistoryScreen(
     actions: TvBoxViewModel,
 ) {
     PageSurface { padding ->
+        val mobile = state.useMobileLayout
         var confirmClearHistory by remember { mutableStateOf(false) }
         var deleteHistoryItem by remember { mutableStateOf<HistoryDeleteRequest?>(null) }
         var focusAfterDelete by remember { mutableStateOf<HistoryDeleteFocus?>(null) }
@@ -705,7 +731,7 @@ private fun HistoryScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(if (mobile) PaddingValues(horizontal = 16.dp, vertical = 12.dp) else padding),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -718,7 +744,8 @@ private fun HistoryScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "观看记录：继续上次的线路、集数和播放进度；长按确认键或按菜单键可删除单条",
+                        text = if (mobile) "长按卡片可删除单条记录"
+                        else "观看记录：继续上次的线路、集数和播放进度；长按确认键或按菜单键可删除单条",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -762,7 +789,8 @@ private fun HistoryScreen(
                             historyFocus.mark("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item))
                             actions.resumeHistory(item, TvScreen.History)
                         }, onDelete = { heldOk -> deleteHistoryItem = HistoryDeleteRequest(item, heldOk) },
-                            modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)))
+                            modifier = historyFocus.modifier("${item.apiLineId}:${item.movieId}", state.historyItems.indexOf(item)),
+                            touchActions = mobile)
                     }
                 }
             }
@@ -904,7 +932,7 @@ internal fun SettingsActionButton(
 }
 
 @Composable
-private fun HomeCategoryRows(
+internal fun HomeCategoryRows(
     state: TvBoxUiState,
     contentWidth: Dp,
     onHot: () -> Unit,
@@ -912,10 +940,11 @@ private fun HomeCategoryRows(
     onChild: (Int?) -> Unit,
     onFilters: (HomeCatalogFilters) -> Unit,
     firstCategoryModifier: Modifier = Modifier,
+    mobile: Boolean = false,
 ) {
     val defaultHome = state.appSettings.theme == TvTheme.Default
     val showDoubanHot = state.canShowDoubanHot
-    val showCount = defaultHome && state.total > 0 && !state.homeLoading && state.homeError == null
+    val showCount = !mobile && defaultHome && state.total > 0 && !state.homeLoading && state.homeError == null
     val inlineCount = showCount && contentWidth >= (640 * state.appSettings.fontScale.typographyScale).dp
     val parentCategories = state.categories.filter { it.parentId == 0 }
     val selectedParent = state.selectedParentCategoryId
@@ -932,26 +961,21 @@ private fun HomeCategoryRows(
                 contentPadding = PaddingValues(vertical = if (defaultHome) 3.dp else 0.dp),
             ) {
                 item {
-                    HomeCategory(
-                        label = if (showDoubanHot) "热播" else "全部",
-                        selected = if (showDoubanHot) state.homeFeedMode == HomeFeedMode.DoubanHot
-                        else state.selectedParentCategoryId == null,
-                        defaultHome = defaultHome,
-                        onClick = { if (showDoubanHot) onHot() else onParent(null) },
-                        modifier = firstCategoryModifier,
-                    )
+                    val selected = if (showDoubanHot) state.homeFeedMode == HomeFeedMode.DoubanHot
+                    else state.selectedParentCategoryId == null
+                    val select = { if (showDoubanHot) onHot() else onParent(null) }
+                    if (mobile) MobileUnderlineTab("推荐", selected, select, firstCategoryModifier)
+                    else HomeCategory(if (showDoubanHot) "热播" else "全部", selected, defaultHome, select, firstCategoryModifier)
                 }
                 items(parentCategories, key = { it.id }) { category ->
-                    val label = if (defaultHome) when (category.name) {
+                    val label = if (defaultHome || mobile) when (category.name) {
                         "电影片", "综艺片", "动漫片" -> category.name.removeSuffix("片")
+                        "连续剧" -> if (mobile) "电视剧" else category.name
                         else -> category.name
                     } else category.name
-                    HomeCategory(
-                        label = label,
-                        selected = state.selectedParentCategoryId == category.id,
-                        defaultHome = defaultHome,
-                        onClick = { onParent(category.id) },
-                    )
+                    val selected = state.selectedParentCategoryId == category.id
+                    if (mobile) MobileUnderlineTab(label, selected, { onParent(category.id) })
+                    else HomeCategory(label, selected, defaultHome, { onParent(category.id) })
                 }
             }
             if (inlineCount) DefaultHomeFeedCount(state.total, state.page)
@@ -1016,7 +1040,7 @@ private fun Modifier.homeNavigationUp(
 }
 
 @Composable
-private fun MovieGrid(
+internal fun MovieGrid(
     state: TvBoxUiState,
     gridState: LazyGridState,
     onMovieClick: (Int) -> Unit,
@@ -1033,6 +1057,8 @@ private fun MovieGrid(
     onMoveToNavigation: () -> Unit,
     onContentFocused: () -> Unit,
     modifier: Modifier = Modifier,
+    mobileHeader: (@Composable () -> Unit)? = null,
+    onMobileMore: (() -> Unit)? = null,
 ) {
     var loadMoreFocused by remember { mutableStateOf(false) }
     val contextKey = "${state.selectedApiLineId}:${state.homeFeedMode}:${state.selectedParentCategoryId}:${state.selectedCategoryId}:${state.homeCatalogFilters}"
@@ -1048,17 +1074,21 @@ private fun MovieGrid(
     val recent = state.historyItems.continueWatching()
     val resumeRowState = rememberLazyListState()
     val feedUnavailable = state.homeLoading || state.homeError != null
-    val defaultHome = state.appSettings.theme == TvTheme.Default
-    val showFeedTitle = defaultHome && !feedUnavailable && state.homeItemCount > 0
-    val itemOffset = listOf(recent.isNotEmpty(), state.homeNotice != null, showFeedTitle).count { it }
-    val gridGap = if (defaultHome) 16.dp else 18.dp
+    val mobile = mobileHeader != null
+    val defaultHome = state.appSettings.theme == TvTheme.Default && !mobile
+    val showFeedTitle = (defaultHome || mobile) && !feedUnavailable && state.homeItemCount > 0
+    val historyIndex = if (mobile) 1 else 0
+    val itemOffset = historyIndex + listOf(recent.isNotEmpty(), state.homeNotice != null, showFeedTitle).count { it }
+    val gridGap = if (mobile) 10.dp else if (defaultHome) 16.dp else 18.dp
     val minPosterWidth = TvLayout.PosterGridMinWidth
-    val posterSlots = ((contentWidth + gridGap) / (minPosterWidth * 0.9f + gridGap)).toInt().coerceIn(1, 6)
-    val columns = if (defaultHome) GridCells.Fixed(posterSlots) else GridCells.Adaptive(minPosterWidth)
-    val resumeGap = if (defaultHome) 16.dp else 12.dp
-    val resumeSlots = ((contentWidth + resumeGap) / (144.dp + resumeGap)).toInt().coerceIn(1, 4)
-    val resumeWidth = if (defaultHome) (contentWidth - resumeGap * (resumeSlots - 1)) / resumeSlots else 220.dp
-    val focusItems = recent.map { "continue:${it.apiLineId}:${it.movieId}" to 0 } +
+    val posterSlots = if (mobile) mobilePosterColumns(contentWidth)
+    else ((contentWidth + gridGap) / (minPosterWidth * 0.9f + gridGap)).toInt().coerceIn(1, 6)
+    val columns = if (defaultHome || mobile) GridCells.Fixed(posterSlots) else GridCells.Adaptive(minPosterWidth)
+    val resumeGap = if (mobile) 10.dp else if (defaultHome) 16.dp else 12.dp
+    val resumeSlots = if (mobile) if (contentWidth < 520.dp) 2 else 3
+    else ((contentWidth + resumeGap) / (144.dp + resumeGap)).toInt().coerceIn(1, 4)
+    val resumeWidth = if (defaultHome || mobile) (contentWidth - resumeGap * (resumeSlots - 1)) / resumeSlots else 220.dp
+    val focusItems = recent.map { "continue:${it.apiLineId}:${it.movieId}" to historyIndex } +
         if (state.isShowingDoubanHot) state.doubanHotMovies.mapIndexed { index, item -> "douban:${item.doubanId}" to index + itemOffset }
         else state.movies.mapIndexed { index, movie -> "${movie.apiLineId}:${movie.id}" to index + itemOffset }
     RestoreGridFocus(focus, gridState, focusItems)
@@ -1068,7 +1098,7 @@ private fun MovieGrid(
         if (recent.isNotEmpty()) {
             val index = recent.indexOfFirst { it.historyKey() == pending.item.historyKey() }
                 .takeIf { it >= 0 } ?: pending.index.coerceAtMost(recent.lastIndex)
-            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) gridState.scrollToItem(0)
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == historyIndex }) gridState.scrollToItem(historyIndex)
             withFrameNanos { }
             if (resumeRowState.layoutInfo.visibleItemsInfo.none { it.index == index }) resumeRowState.scrollToItem(index)
             focus.requestAfterLayout("continue:${recent[index].historyKey()}")
@@ -1094,7 +1124,7 @@ private fun MovieGrid(
         } else modifier
     }
     Column(modifier = modifier.fillMaxSize()) {
-        if (!defaultHome && !feedUnavailable) {
+        if (!defaultHome && !mobile && !feedUnavailable) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1118,9 +1148,10 @@ private fun MovieGrid(
             state = gridState,
             contentPadding = PaddingValues(bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(gridGap),
-            verticalArrangement = Arrangement.spacedBy(if (defaultHome) 14.dp else 22.dp),
+            verticalArrangement = Arrangement.spacedBy(if (mobile) 12.dp else if (defaultHome) 14.dp else 22.dp),
             modifier = Modifier.weight(1f),
         ) {
+            if (mobileHeader != null) item(key = "mobile-home-header", span = { GridItemSpan(maxLineSpan) }) { mobileHeader() }
             if (recent.isNotEmpty()) {
                 item(key = "continue-watching", span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(bottom = if (defaultHome) 0.dp else 16.dp)) {
@@ -1130,17 +1161,19 @@ private fun MovieGrid(
                         LazyRow(
                             state = resumeRowState,
                             horizontalArrangement = Arrangement.spacedBy(resumeGap),
-                            modifier = Modifier.homeNavigationUp(enabled = { true }, onMoveToNavigation).focusGroup(),
+                            modifier = (if (mobile) Modifier else Modifier.homeNavigationUp(enabled = { true }, onMoveToNavigation)).focusGroup(),
                         ) {
                             items(recent, key = { "${it.apiLineId}:${it.movieId}" }) { history ->
                                 val key = "continue:${history.apiLineId}:${history.movieId}"
                                 val open = {
-                                    focus.mark(key, 0)
+                                    focus.mark(key, historyIndex)
                                     onContinue(history)
                                 }
-                                val cardModifier = Modifier.width(resumeWidth).then(focus.modifier(key, 0))
+                                val cardModifier = Modifier.width(resumeWidth).then(focus.modifier(key, historyIndex))
                                     .onFocusChanged { if (it.hasFocus) onContentFocused() }
-                                if (defaultHome) {
+                                if (mobile) {
+                                    MobileResumeTile(history, open, { heldOk -> onDeleteHistory(history, heldOk) }, cardModifier)
+                                } else if (defaultHome) {
                                     DefaultHomeResumeCard(
                                         item = history,
                                         onClick = open,
@@ -1191,7 +1224,12 @@ private fun MovieGrid(
             }
             if (showFeedTitle) {
                 item(key = "home-feed-title", span = { GridItemSpan(maxLineSpan) }) {
-                    DefaultHomeSectionTitle(if (state.isShowingDoubanHot) "豆瓣热播剧集" else "影视列表")
+                    val title = if (state.isShowingDoubanHot) "热门剧集" else if (state.selectedParentCategoryId == null) "影视推荐"
+                    else state.categories.firstOrNull { it.id == state.selectedParentCategoryId }?.name ?: "影视列表"
+                    if (mobile) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        if (onMobileMore != null) TextButton(onClick = onMobileMore) { Text("更多 ›") }
+                    } else DefaultHomeSectionTitle(if (state.isShowingDoubanHot) "豆瓣热播剧集" else "影视列表")
                 }
             }
             if (state.isShowingDoubanHot) {
@@ -1203,7 +1241,9 @@ private fun MovieGrid(
                     }
                     val cardModifier = posterFocusModifier(key, index)
                     val resolving = state.resolvingDoubanHotId == item.doubanId
-                    if (defaultHome) DefaultHomeDoubanCard(item, resolving, open, cardModifier)
+                    if (mobile) MobilePosterTile(item.title, if (item.posterUrl.isNotBlank()) rememberDoubanPosterRequest(item.posterUrl) else null,
+                        item.subtitle.split(" / ").take(2).joinToString(" · "), open, cardModifier, resolving)
+                    else if (defaultHome) DefaultHomeDoubanCard(item, resolving, open, cardModifier)
                     else DoubanHotPosterCard(item, resolving, open, cardModifier, posterAspectRatio = 0.78f)
                 }
             } else {
@@ -1214,7 +1254,8 @@ private fun MovieGrid(
                         onMovieClick(movie.id)
                     }
                     val cardModifier = posterFocusModifier(key, index)
-                    if (defaultHome) DefaultHomeMovieCard(movie, open, cardModifier)
+                    if (mobile) MobileMovieTile(movie, open, cardModifier)
+                    else if (defaultHome) DefaultHomeMovieCard(movie, open, cardModifier)
                     else MoviePosterCard(movie, open, cardModifier, posterAspectRatio = 0.78f)
                 }
             }

@@ -1,6 +1,12 @@
 ﻿package com.tvbox.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,6 +96,10 @@ internal fun TitleSearchContent(
             state.phoneSearchDialogVisible) return@LaunchedEffect
         if (state.searchResults.isNotEmpty()) {
             grid.scrollToItem(0)
+            if (state.useMobileLayout) {
+                handledPhoneNonce = state.phoneSearchCompletedNonce
+                return@LaunchedEffect
+            }
             val first = state.searchResults.first()
             for (attempt in 0..12) {
                 withFrameNanos { }
@@ -99,7 +109,7 @@ internal fun TitleSearchContent(
                 }
             }
         } else if (!state.searchLoading) {
-            searchButtonFocus.requestPlayerControlFocus()
+            if (!state.useMobileLayout) searchButtonFocus.requestPlayerControlFocus()
             handledPhoneNonce = state.phoneSearchCompletedNonce
         }
     }
@@ -131,7 +141,9 @@ internal fun TitleSearchContent(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (state.appSettings.deviceMode == DeviceMode.Television && maxWidth >= 600.dp && maxHeight >= 190.dp) {
+        if (state.useMobileLayout) {
+            MobileTitleSearch(state, actions, fieldValue, onEdit, onSuggestion, returnFocus, grid)
+        } else if (state.appSettings.deviceMode == DeviceMode.Television && maxWidth >= 600.dp && maxHeight >= 190.dp) {
             TvSearchLayout(
                 state, actions, fieldValue, { edit -> onEdit(edit(fieldValue)) }, onSuggestion,
                 searchButtonFocus, returnFocus, grid, entryFocus, tabsFocus, autoFocus,
@@ -141,6 +153,65 @@ internal fun TitleSearchContent(
                 state, actions, fieldValue, onEdit, onSuggestion, searchButtonFocus, returnFocus, grid,
                 entryFocus, tabsFocus, onEditingFocus,
             )
+        }
+    }
+}
+
+@Composable
+private fun MobileTitleSearch(
+    state: TvBoxUiState, actions: TvBoxViewModel, fieldValue: TextFieldValue, onEdit: (TextFieldValue) -> Unit,
+    onSuggestion: (String) -> Boolean, returnFocus: ReturnFocus, grid: LazyGridState,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val submit = {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        actions.submitSearch()
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val contentWidth = maxWidth
+        val suggestionsHeight = (maxHeight * 0.39f).coerceIn(44.dp, 212.dp)
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                SearchIconButton(SearchToolbarIcon.Qr, actions::openPhoneSearchDialog, Modifier.width(48.dp), height = 54.dp)
+                OutlinedTextField(
+                    value = fieldValue, onValueChange = onEdit, modifier = Modifier.weight(1f).height(54.dp),
+                    placeholder = { Text("影片名称、拼音或首字母", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(10.dp), singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                )
+                SearchIconButton(SearchToolbarIcon.Search, submit, Modifier.width(48.dp), height = 54.dp,
+                    enabled = fieldValue.text.isNotBlank() && !state.searchLoading, emphasized = true)
+            }
+            if (state.searchTitleSuggestions.isNotEmpty() && !state.phoneSearchDialogVisible) {
+                Text("片名联想", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = suggestionsHeight)) {
+                    items(state.searchTitleSuggestions, key = { it }) { title ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
+                                if (onSuggestion(title)) focusManager.clearFocus()
+                            }.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("›", color = TvColors.TextSecondary)
+                        }
+                        HorizontalDivider(color = TvColors.Border)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (state.searchResults.isNotEmpty()) Text(
+                "搜索结果", Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            SearchResultsPane(state, actions, returnFocus, grid, Modifier.weight(1f).fillMaxWidth(),
+                mobileColumns = mobilePosterColumns(contentWidth))
         }
     }
 }
@@ -237,6 +308,7 @@ internal fun SearchResultsPane(
     entryFocus: FocusRequester? = null,
     leftFocus: (() -> FocusRequester)? = null,
     upFocus: FocusRequester? = null,
+    mobileColumns: Int? = null,
 ) {
     val progress = state.searchTotalSources.takeIf { it > 0 }?.let { total ->
         buildString {
@@ -274,11 +346,11 @@ internal fun SearchResultsPane(
                     Spacer(Modifier.height(10.dp))
                 }
                 LazyVerticalGrid(
-                    columns = tvColumns?.let { GridCells.Fixed(it) } ?: GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
+                    columns = (mobileColumns ?: tvColumns)?.let { GridCells.Fixed(it) } ?: GridCells.Adaptive(minSize = TvLayout.PosterGridMinWidth),
                     state = grid,
                     contentPadding = PaddingValues(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (tvColumns == null) 18.dp else 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (mobileColumns != null) 10.dp else if (tvColumns == null) 18.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (mobileColumns == null) 18.dp else 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(state.searchResults, key = { _, movie -> "${movie.apiLineId}-${movie.id}" }) { index, movie ->
@@ -293,14 +365,12 @@ internal fun SearchResultsPane(
                                 if (upFocus != null && index < tvColumns) up = upFocus
                             }
                         }
-                        MoviePosterCard(
-                            movie = movie,
-                            onClick = {
-                                returnFocus.mark(key, index)
-                                actions.openDetail(movie.id, movie.apiLineId)
-                            },
-                            modifier = cardModifier,
-                        )
+                        val openMovie = {
+                            returnFocus.mark(key, index)
+                            actions.openDetail(movie.id, movie.apiLineId)
+                        }
+                        if (mobileColumns != null) MobileMovieTile(movie, openMovie, cardModifier)
+                        else MoviePosterCard(movie, openMovie, cardModifier)
                     }
                 }
             }

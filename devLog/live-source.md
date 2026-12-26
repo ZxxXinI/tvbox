@@ -1,5 +1,13 @@
 ﻿# 直播源切换与 result.txt 解析 - 2026-08-01
 
+## 2026-12-26 17:33 - 默认电视频道清单迁移至 Flexus，Azure 保留备用
+
+- 目的：把「电视」默认频道清单移到 Flexus，降低对 Azure 主清单的依赖，不影响首页影视源、用户自定义电视源和平台直播。
+- `scripts/tvbox-tv-playlist/`：部署独立 Python 同步脚本和 systemd service/timer；6 小时同步，2 MiB 上限，先校验再原子发布，失败保留旧文件。验证并备份 Caddy 后只新增 `/tvbox/result.txt`；Azure 无变更。
+- `LiveRepository.kt`：调整默认清单优先级为 Flexus → Azure → 原第三备用，每站最多 12 秒。`LiveRepositoryTest.kt` 覆盖主源有效时不请求备用、主源 503 或空列表时切备用。
+- 验证：Flexus 定时器已启用；两个公网清单完整返回 HTTP 200、各 2374 条线路记录，规范化后哈希一致，原首页 `sources.json` 仍返回 HTTP 200。部署期间 Flexus 的 SSH 存在间歇性超时，通过 Azure 跳板完成部署，用户设备不经过跳板。
+- 284 项单测、Release 关键 Lint、签名证书和 16 KB 对齐通过，未安装或逐台实播、未发布。APK `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-flexus-tv-playlist-test-release.apk`，6003344 字节，SHA-256 `69df224fc0b2a263d0756cc285239a1940d5f8bcff5acc34c19a4c8db4bbed92`。[运维说明](../docs/flexus-电视频道清单维护.md)
+
 ## 2026-12-25 22:05 - 移除网页源，自定义在线电视订阅每 6 小时刷新
 
 - `AppSettings.kt`、`SettingsScreen.kt`、`TvSourceManager.kt`、`LiveScreen.kt`、`TvBoxViewModel.kt`：移除网页源入口、开关和独立配置。旧配置字段按未知字段忽略，不影响默认源开关或已有自定义源。

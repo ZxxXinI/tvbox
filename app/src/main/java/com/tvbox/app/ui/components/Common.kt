@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,10 +24,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -619,9 +624,17 @@ fun HistoryItemCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onDelete: ((Boolean) -> Unit)? = null,
+    touchActions: Boolean = false,
 ) {
     val shape = RoundedCornerShape(8.dp)
     var focused by remember { mutableStateOf(false) }
+    val cardInput = if (touchActions && onDelete != null) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClickLabel = "删除观看记录",
+            onLongClick = { onDelete(false) },
+        )
+    } else Modifier.clickable(onClick = onClick)
     Column(
         modifier = modifier
             .then(onDelete?.let { Modifier.historyDeleteActions(it) } ?: Modifier)
@@ -629,7 +642,7 @@ fun HistoryItemCard(
             .clip(shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .background(if (focused) Color(0xFF252525) else MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
+            .then(cardInput)
             .focusable(),
     ) {
         Box(
@@ -665,6 +678,24 @@ fun HistoryItemCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (touchActions && onDelete != null) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.background(Color(0xB0000000), CircleShape)
+                            .semantics { contentDescription = "${item.movieName}的更多操作" },
+                    ) {
+                        Text("⋯", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("删除观看记录") }, onClick = {
+                            menuOpen = false
+                            onDelete(false)
+                        })
+                    }
+                }
             }
         }
         LinearProgressIndicator(

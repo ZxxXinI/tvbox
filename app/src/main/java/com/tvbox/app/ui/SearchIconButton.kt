@@ -46,11 +46,12 @@ internal fun SearchIconButton(
     height: Dp,
     hintSlotHeight: Dp = 0.dp,
     enabled: Boolean = true,
+    emphasized: Boolean = false,
 ) {
     val showHint = icon == SearchToolbarIcon.Qr && hintSlotHeight > 0.dp
     var focused by remember { mutableStateOf(false) }
     val active = focused && enabled
-    val filled = active && !showHint
+    val filled = enabled && (emphasized || (active && !showHint))
     val shape = RoundedCornerShape(8.dp)
     val hintSize = MaterialTheme.typography.labelSmall.fontSize.value.coerceAtMost(14f).sp
     Surface(
