@@ -61,6 +61,10 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
     val favorites = state.platformLiveDestination == PlatformLiveDestination.Favorites
     val favoriteFocus = remember { FocusRequester() }
     var restoreRoomFocus by remember { mutableStateOf(true) }
+    var accountsVisible by remember { mutableStateOf(false) }
+    if (accountsVisible && !state.bilibiliLoginDialogVisible) {
+        PlatformLiveAccountsDialog(state, actions, onDismiss = { accountsVisible = false })
+    }
     val favoritesEmpty = favorites && state.platformLiveRooms.isEmpty()
     LaunchedEffect(favoritesEmpty) {
         if (favoritesEmpty || state.platformLiveSites.isEmpty()) favoriteFocus.requestPlayerControlFocus()
@@ -159,7 +163,17 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
                             } else {
                                 Text("直播", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                             }
-                            if (!usePlatformRail) PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PlatformLiveOption(
+                                    text = "账号管理",
+                                    selected = accountsVisible,
+                                    onClick = { accountsVisible = true },
+                                )
+                                if (!usePlatformRail) PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         if (!usePlatformRail && state.platformLiveSites.isNotEmpty()) {

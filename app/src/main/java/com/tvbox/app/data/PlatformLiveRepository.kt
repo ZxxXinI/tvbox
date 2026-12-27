@@ -18,6 +18,11 @@ interface PlatformLiveRepository {
         room: PlatformLiveRoom,
         forceRefresh: Boolean = false,
     ): ResolvedPlatformLiveStream
+
+    suspend fun bilibiliLoginStatus(): BilibiliLoginStatus = BilibiliLoginStatus(loggedIn = false)
+    suspend fun bilibiliLoginQrcode(): BilibiliLoginQrcode = throw UnsupportedOperationException()
+    suspend fun bilibiliLoginPoll(qrcodeKey: String): BilibiliLoginPoll = throw UnsupportedOperationException()
+    suspend fun bilibiliLogout(): Unit = Unit
 }
 
 data class PlatformLiveRoomsPage(
@@ -34,15 +39,40 @@ data class PlatformLiveCategoryTree(
 class DefaultPlatformLiveRepository internal constructor(
     private val resolver: DevicePlatformLiveResolver,
     private val directory: DevicePlatformLiveDirectory = DevicePlatformLiveDirectory(),
+    private val bilibiliSession: DeviceBilibiliSession? = null,
 ) : PlatformLiveRepository {
     constructor() : this(DevicePlatformLiveResolver())
     constructor(context: android.content.Context) : this(
-        DevicePlatformLiveResolver(publicPlayer = PublicRoomPlayer(context.applicationContext)::lookup),
+        resolver = DevicePlatformLiveResolver(publicPlayer = PublicRoomPlayer(context.applicationContext)::lookup),
+        bilibiliSession = DeviceBilibiliSession(SharedBilibiliCookieStore(context.applicationContext)),
     )
 
     override suspend fun getSites() = builtinLiveSites
     override suspend fun getCategoryTree(site: String) = directory.categories(site)
     override suspend fun getRooms(site: String, categoryId: String, page: Int) = directory.rooms(site, categoryId, page)
     // Signed URLs are not persisted; reconnect always requests fresh public metadata.
-    override suspend fun resolve(room: PlatformLiveRoom, forceRefresh: Boolean) = resolver.resolve(room)
+    override suspend fun resolve(room: PlatformLiveRoom, forceRefresh: Boolean): ResolvedPlatformLiveStream {
+        val session = bilibiliSession
+        if (room.site.equals("bilibili", ignoreCase = true) && session != null && session.hasLoginCookie()) {
+            val result = runCatching { session.resolveRoom(room) }
+            if (result.isSuccess) return result.getOrThrow()
+            if (result.exceptionOrNull()?.message?.contains("未开播") == true) {
+                throw result.exceptionOrNull()!!
+            }
+        }
+        return resolver.resolve(room)
+    }
+
+    override suspend fun bilibiliLoginStatus(): BilibiliLoginStatus =
+        bilibiliSession?.loginStatus() ?: BilibiliLoginStatus(loggedIn = false)
+
+    override suspend fun bilibiliLoginQrcode(): BilibiliLoginQrcode =
+        bilibiliSession?.generateQrcode() ?: throw UnsupportedOperationException()
+
+    override suspend fun bilibiliLoginPoll(qrcodeKey: String): BilibiliLoginPoll =
+        bilibiliSession?.pollQrcode(qrcodeKey) ?: throw UnsupportedOperationException()
+
+    override suspend fun bilibiliLogout() {
+        bilibiliSession?.logout()
+    }
 }

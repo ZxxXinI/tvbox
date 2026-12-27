@@ -92,6 +92,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun PlatformLiveScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     BackHandler { actions.goBack() }
+    if (state.bilibiliLoginDialogVisible) {
+        BilibiliLoginDialog(state = state, actions = actions)
+    }
     val phoneBrowserState = rememberSaveableStateHolder()
     if (state.platformLiveDestination == PlatformLiveDestination.Player) {
         PlatformLivePlayerScreen(state, actions)
@@ -503,7 +506,7 @@ private fun PlatformLivePlayerScreen(
     val directControl = remember { DirectFlvControl() }
     var directFailed by remember(room.site, room.id, stream) { mutableStateOf(false) }
     var danmakuMenuOpen by remember { mutableStateOf(false) }
-    val danmakuSupported = room.site.lowercase() in setOf("douyu", "huya")
+    val danmakuSupported = room.site.lowercase() in setOf("douyu", "huya", "bilibili")
     var directInfo by remember(room.site, room.id, stream) { mutableStateOf<PlaybackInfo?>(null) }
     val directAspect = directInfo?.format?.let {
         platformLiveDisplayAspect(it.width, it.height, it.pixelWidthHeightRatio)

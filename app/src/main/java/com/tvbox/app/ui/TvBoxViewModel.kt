@@ -12,6 +12,7 @@ import com.tvbox.app.data.isAiModelId
 import com.tvbox.app.data.resolveCustomAiApiKey
 import com.tvbox.app.data.AiRecommendationRepository
 import com.tvbox.app.data.AppUpdateRepository
+import com.tvbox.app.data.BilibiliLoginStatus
 import com.tvbox.app.data.DefaultAiRecommendationRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.DefaultLiveRepository
@@ -220,6 +221,12 @@ data class TvBoxUiState(
     val platformLiveSites: List<PlatformLiveSite> = emptyList(),
     val platformLiveFavorites: List<PlatformLiveRoom> = emptyList(),
     val platformLiveFavoriteError: String? = null,
+    val bilibiliLogin: BilibiliLoginStatus? = null,
+    val bilibiliLoginStatusError: String? = null,
+    val bilibiliLoginDialogVisible: Boolean = false,
+    val bilibiliLoginSwitching: Boolean = false,
+    val bilibiliLoginQrUrl: String? = null,
+    val bilibiliLoginMessage: String = "",
     val platformLivePlayerReturnDestination: PlatformLiveDestination = PlatformLiveDestination.Rooms,
     val platformLiveSelectedSite: PlatformLiveSite? = null,
     val platformLiveParentCategories: List<PlatformLiveParentCategory> = emptyList(),
@@ -366,6 +373,7 @@ class TvBoxViewModel(
     private var activeTvSourceForm: PhoneFormServer? = null
     private var platformLiveJob: Job? = null
     private var platformLiveResolveJob: Job? = null
+    private var bilibiliLoginJob: Job? = null
     private var platformLiveRecoveryInProgress = false
     private var deviceLiveRefreshedDuringRecovery = false
     private val platformLiveFavoritesMutex = Mutex()
@@ -742,6 +750,7 @@ class TvBoxViewModel(
 
     fun openPlatformLive() {
         if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
+        refreshBilibiliLoginStatus()
         _state.update {
             it.copy(
                 screen = TvScreen.PlatformLive,
@@ -754,6 +763,90 @@ class TvBoxViewModel(
             loadPlatformLiveSites()
         } else {
             returnToPlatformLiveBrowse()
+        }
+    }
+
+    fun refreshBilibiliLoginStatus() {
+        _state.update { it.copy(bilibiliLogin = null, bilibiliLoginStatusError = null) }
+        viewModelScope.launch {
+            runCatching { platformLiveRepository.bilibiliLoginStatus() }
+                .onSuccess { status -> _state.update { it.copy(bilibiliLogin = status, bilibiliLoginStatusError = null) } }
+                .onFailure { error -> _state.update { it.copy(bilibiliLoginStatusError = error.userMessage()) } }
+        }
+    }
+
+    fun openBilibiliLoginDialog() = openBilibiliLoginDialogInternal(forceQrcode = false)
+
+    fun switchBilibiliAccount() = openBilibiliLoginDialogInternal(forceQrcode = true)
+
+    private fun openBilibiliLoginDialogInternal(forceQrcode: Boolean) {
+        bilibiliLoginJob?.cancel()
+        val alreadyLoggedIn = _state.value.bilibiliLogin?.loggedIn == true
+        val showAccountOnly = alreadyLoggedIn && !forceQrcode
+        _state.update {
+            it.copy(
+                bilibiliLoginDialogVisible = true,
+                bilibiliLoginSwitching = forceQrcode && alreadyLoggedIn,
+                bilibiliLoginQrUrl = null,
+                bilibiliLoginMessage = if (showAccountOnly) "" else "正在获取二维码…",
+            )
+        }
+        if (showAccountOnly) return
+        bilibiliLoginJob = viewModelScope.launch {
+            try {
+                repeat(5) {
+                    val qrcode = platformLiveRepository.bilibiliLoginQrcode()
+                    _state.update { it.copy(bilibiliLoginQrUrl = qrcode.url, bilibiliLoginMessage = "请用 B站 App 扫码") }
+                    while (true) {
+                        delay(2_000L)
+                        val poll = runCatching { platformLiveRepository.bilibiliLoginPoll(qrcode.qrcodeKey) }
+                            .getOrElse { error ->
+                                _state.update { it.copy(bilibiliLoginMessage = error.userMessage()) }
+                                continue
+                            }
+                        _state.update { it.copy(bilibiliLoginMessage = poll.message) }
+                        when (poll.state) {
+                            "success" -> {
+                                refreshBilibiliLoginStatus()
+                                delay(900L)
+                                closeBilibiliLoginDialog()
+                                return@launch
+                            }
+                            "expired" -> break
+                            "error" -> return@launch
+                        }
+                    }
+                    _state.update { it.copy(bilibiliLoginQrUrl = null, bilibiliLoginMessage = "二维码已过期，正在刷新…") }
+                }
+                _state.update { it.copy(bilibiliLoginMessage = "扫码超时，请关闭后重试") }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update { it.copy(bilibiliLoginMessage = error.userMessage()) }
+            }
+        }
+    }
+
+    fun closeBilibiliLoginDialog() {
+        bilibiliLoginJob?.cancel()
+        bilibiliLoginJob = null
+        _state.update { it.copy(bilibiliLoginDialogVisible = false, bilibiliLoginSwitching = false, bilibiliLoginQrUrl = null) }
+    }
+
+    fun logoutBilibili() {
+        viewModelScope.launch {
+            runCatching { platformLiveRepository.bilibiliLogout() }
+                .onFailure { error -> _state.update { it.copy(bilibiliLoginMessage = error.userMessage()) } }
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            bilibiliLogin = BilibiliLoginStatus(loggedIn = false),
+                            bilibiliLoginStatusError = null,
+                            bilibiliLoginMessage = "已退出登录",
+                        )
+                    }
+                    closeBilibiliLoginDialog()
+                }
         }
     }
 
