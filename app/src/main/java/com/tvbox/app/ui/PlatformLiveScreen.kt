@@ -92,6 +92,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun PlatformLiveScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     BackHandler { actions.goBack() }
+    if (state.bilibiliLoginDialogVisible) {
+        BilibiliLoginDialog(state = state, actions = actions)
+    }
     val phoneBrowserState = rememberSaveableStateHolder()
     if (state.platformLiveDestination == PlatformLiveDestination.Player) {
         PlatformLivePlayerScreen(state, actions)
