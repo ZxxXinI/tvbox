@@ -1290,6 +1290,23 @@ class TvBoxViewModel(
         _state.update { it.copy(appSettings = settings) }
     }
 
+    fun updateDanmakuSettings(
+        enabled: Boolean? = null,
+        fontSizeSp: Int? = null,
+        alphaPercent: Int? = null,
+        areaPercent: Int? = null,
+    ) {
+        val current = _state.value.appSettings
+        val settings = current.copy(
+            platformLiveDanmakuEnabled = enabled ?: current.platformLiveDanmakuEnabled,
+            danmakuFontSizeSp = (fontSizeSp ?: current.danmakuFontSizeSp).coerceIn(14, 40),
+            danmakuAlphaPercent = (alphaPercent ?: current.danmakuAlphaPercent).coerceIn(20, 100),
+            danmakuAreaPercent = (areaPercent ?: current.danmakuAreaPercent).coerceIn(20, 100),
+        )
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
     fun updatePlaybackBufferSettings(bufferSettings: PlaybackBufferSettings) {
         val settings = _state.value.appSettings.copy(playbackBufferSettings = bufferSettings.normalized())
         saveSettings(settings)

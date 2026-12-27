@@ -502,6 +502,8 @@ private fun PlatformLivePlayerScreen(
     val playbackPolicy = platformLivePlaybackPolicy(room.site)
     val directControl = remember { DirectFlvControl() }
     var directFailed by remember(room.site, room.id, stream) { mutableStateOf(false) }
+    var danmakuMenuOpen by remember { mutableStateOf(false) }
+    val danmakuSupported = room.site.lowercase() in setOf("douyu", "huya")
     var directInfo by remember(room.site, room.id, stream) { mutableStateOf<PlaybackInfo?>(null) }
     val directAspect = directInfo?.format?.let {
         platformLiveDisplayAspect(it.width, it.height, it.pixelWidthHeightRatio)
@@ -663,6 +665,12 @@ private fun PlatformLivePlayerScreen(
                         actions.playNextPlatformLiveRoom()
                         true
                     }
+                    AndroidKeyEvent.KEYCODE_MENU -> {
+                        if (danmakuSupported) {
+                            danmakuMenuOpen = true
+                            true
+                        } else false
+                    }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                     AndroidKeyEvent.KEYCODE_ENTER,
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -709,6 +717,26 @@ private fun PlatformLivePlayerScreen(
                 },
                 update = { it.player = player },
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (danmakuSupported) {
+            LiveDanmakuOverlay(
+                site = room.site,
+                roomId = room.roomId,
+                enabled = state.appSettings.platformLiveDanmakuEnabled,
+                fontSizeSp = state.appSettings.danmakuFontSizeSp,
+                alphaPercent = state.appSettings.danmakuAlphaPercent,
+                areaPercent = state.appSettings.danmakuAreaPercent,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (danmakuMenuOpen) {
+            DanmakuSettingsDialog(
+                settings = state.appSettings,
+                onUpdate = { enabled, fontSize, alpha, area ->
+                    actions.updateDanmakuSettings(enabled, fontSize, alpha, area)
+                },
+                onDismiss = { danmakuMenuOpen = false },
             )
         }
         if (session.interrupted && (player != null || directFlv)) {
