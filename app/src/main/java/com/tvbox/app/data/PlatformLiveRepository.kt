@@ -34,15 +34,27 @@ data class PlatformLiveCategoryTree(
 class DefaultPlatformLiveRepository internal constructor(
     private val resolver: DevicePlatformLiveResolver,
     private val directory: DevicePlatformLiveDirectory = DevicePlatformLiveDirectory(),
+    private val huyaMpResolver: DeviceHuyaMpResolver? = null,
 ) : PlatformLiveRepository {
     constructor() : this(DevicePlatformLiveResolver())
     constructor(context: android.content.Context) : this(
-        DevicePlatformLiveResolver(publicPlayer = PublicRoomPlayer(context.applicationContext)::lookup),
+        resolver = DevicePlatformLiveResolver(publicPlayer = PublicRoomPlayer(context.applicationContext)::lookup),
+        huyaMpResolver = DeviceHuyaMpResolver(),
     )
 
     override suspend fun getSites() = builtinLiveSites
     override suspend fun getCategoryTree(site: String) = directory.categories(site)
     override suspend fun getRooms(site: String, categoryId: String, page: Int) = directory.rooms(site, categoryId, page)
     // Signed URLs are not persisted; reconnect always requests fresh public metadata.
-    override suspend fun resolve(room: PlatformLiveRoom, forceRefresh: Boolean) = resolver.resolve(room)
+    override suspend fun resolve(room: PlatformLiveRoom, forceRefresh: Boolean): ResolvedPlatformLiveStream {
+        val mp = huyaMpResolver
+        if (room.site.equals("huya", ignoreCase = true) && mp != null) {
+            val mpResult = runCatching { mp.resolve(room) }
+            if (mpResult.isSuccess) return mpResult.getOrThrow()
+            if (mpResult.exceptionOrNull()?.message?.contains("未开播") == true) {
+                throw mpResult.exceptionOrNull()!!
+            }
+        }
+        return resolver.resolve(room)
+    }
 }
