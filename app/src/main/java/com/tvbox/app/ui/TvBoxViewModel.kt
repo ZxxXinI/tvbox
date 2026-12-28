@@ -2317,6 +2317,15 @@ class TvBoxViewModel(
         }
     }
 
+    /** 主屏「接下来播放」点进来：按线路 + 影片 id 找到历史记录，从上次的线路、集数、进度继续。 */
+    fun resumeFromWatchNext(apiLineId: String, movieId: Int) {
+        viewModelScope.launch {
+            val item = runCatching { historyRepository.getHistory() }.getOrDefault(emptyList())
+                .firstOrNull { it.apiLineId == apiLineId && it.movieId == movieId }
+            if (item != null) resumeHistory(item) else openHistory()
+        }
+    }
+
     fun resumeHistory(item: WatchHistoryItem, returnScreen: TvScreen = TvScreen.Home) {
         historyResumeJob?.cancel()
         detailJob?.cancel()

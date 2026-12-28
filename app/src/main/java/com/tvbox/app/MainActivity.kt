@@ -45,6 +45,7 @@ import com.tvbox.app.data.createTvSubscriptionCache
 import com.tvbox.app.data.SharedAppSettingsRepository
 import com.tvbox.app.data.SharedDoubanHotCache
 import com.tvbox.app.data.SharedHistoryRepository
+import com.tvbox.app.data.WatchNextHistoryRepository
 import com.tvbox.app.data.SharedPlaybackHealthRepository
 import com.tvbox.app.data.SharedPlatformLiveFavoritesRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
         pendingExportApkPath = savedInstanceState?.getString("pendingExportApk")
         pendingInstallPermissionAction = savedInstanceState?.getString("pendingUpdateApk")
             ?.let { InstallPermissionAction.InstallDownloadedApk(it) }
+        if (savedInstanceState == null) handleWatchNextIntent(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 // Some TV settings apps return without an ActivityResult callback.
@@ -138,6 +140,21 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWatchNextIntent(intent)
+    }
+
+    /** 主屏「接下来播放」点进来：tvbox://resume?line=…&id=…，从上次的线路、集数、进度接着播。 */
+    private fun handleWatchNextIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "tvbox" || uri.host != "resume") return
+        val line = uri.getQueryParameter("line").orEmpty()
+        val id = uri.getQueryParameter("id")?.toIntOrNull() ?: return
+        viewModel.resumeFromWatchNext(line, id)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -512,7 +529,7 @@ private class TvBoxViewModelFactory(
             playbackHealthRepository = SharedPlaybackHealthRepository(activity.applicationContext),
             liveRepository = DefaultLiveRepository(subscriptionCache = createTvSubscriptionCache(activity.applicationContext)),
             liveLinePreferences = LiveLinePreferences(activity.applicationContext),
-            historyRepository = SharedHistoryRepository(activity.applicationContext),
+            historyRepository = WatchNextHistoryRepository(activity.applicationContext, SharedHistoryRepository(activity.applicationContext)),
             platformLiveRepository = DefaultPlatformLiveRepository(activity.applicationContext),
             platformLiveFavoritesRepository = SharedPlatformLiveFavoritesRepository(activity.applicationContext),
             localTvFileReader = LocalTvSourceFileReader(activity.applicationContext)::read,
