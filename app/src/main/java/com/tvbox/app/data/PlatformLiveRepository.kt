@@ -1,4 +1,4 @@
-﻿package com.tvbox.app.data
+package com.tvbox.app.data
 
 import com.tvbox.app.domain.PlatformLiveCategory
 import com.tvbox.app.domain.PlatformLiveParentCategory
@@ -41,11 +41,13 @@ class DefaultPlatformLiveRepository internal constructor(
     private val resolver: DevicePlatformLiveResolver,
     private val directory: DevicePlatformLiveDirectory = DevicePlatformLiveDirectory(),
     private val bilibiliSession: DeviceBilibiliSession? = null,
+    private val huyaMpResolver: DeviceHuyaMpResolver? = null,
 ) : PlatformLiveRepository {
     constructor() : this(DevicePlatformLiveResolver())
     constructor(context: android.content.Context) : this(
         resolver = DevicePlatformLiveResolver(publicPlayer = PublicRoomPlayer(context.applicationContext)::lookup),
         bilibiliSession = DeviceBilibiliSession(SharedBilibiliCookieStore(context.applicationContext)),
+        huyaMpResolver = DeviceHuyaMpResolver(),
     )
 
     override suspend fun getSites() = builtinLiveSites
@@ -62,6 +64,20 @@ class DefaultPlatformLiveRepository internal constructor(
             } catch (_: java.io.IOException) {
                 // The existing public route remains available if the authenticated request fails.
             }
+        }
+        val huya = huyaMpResolver
+        if (room.site.equals("huya", ignoreCase = true) && huya != null) {
+            if (!forceRefresh) {
+                try {
+                    return huya.resolve(room)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: java.io.IOException) {
+                    if (error.message.orEmpty().contains("未开播")) throw error
+                    // The official page/player path remains available if the public metadata path fails.
+                }
+            }
+            // A refresh after failed fast-path candidates uses the existing WebView/player route.
         }
         return directory.kuaishouPlayback(room, forceRefresh) ?: resolver.resolve(room)
     }

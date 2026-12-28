@@ -119,6 +119,8 @@ private enum class DeviceLiveSite(
 private data class DeviceLiveLine(val url: String, val protocol: String? = null, val label: String = "")
 internal fun bilibiliDeviceLiveCandidate(url: String, protocol: String): PlatformLiveStreamCandidate? =
     DeviceLiveSite.Bilibili.candidate(DeviceLiveLine(url, protocol))
+internal fun huyaDeviceLiveCandidate(url: String, protocol: String): PlatformLiveStreamCandidate? =
+    DeviceLiveSite.Huya.candidate(DeviceLiveLine(url, protocol))
 
 private data class DeviceLiveTicket(
     val lines: List<DeviceLiveLine>, val title: String = "", val anchor: String = "", val quality: String = "",

@@ -1,5 +1,7 @@
 package com.tvbox.app.ui
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
@@ -65,13 +67,24 @@ internal class DirectFlvInput(url: String, headers: Map<String, String>, private
 
     fun read() {
         val extractor = androidx.media3.extractor.flv.FlvExtractor()
+        val started = SystemClock.elapsedRealtime()
+        var bytesRead = 0L
+        var responseCode = 0
+        var result = "exception"
+        var errorName = "none"
         try {
             call.execute().use { response ->
+                responseCode = response.code
                 val body = response.body
-                if (!response.isSuccessful) throw IOException()
+                if (!response.isSuccessful) {
+                    result = "http"
+                    throw IOException()
+                }
                 val bytes = body.byteStream()
                 val input = DefaultExtractorInput(
-                    DataReader { target, offset, length -> bytes.read(target, offset, length) },
+                    DataReader { target, offset, length ->
+                        bytes.read(target, offset, length).also { if (it > 0) bytesRead += it }
+                    },
                     0L,
                     body.contentLength(),
                 )
@@ -81,17 +94,27 @@ internal class DirectFlvInput(url: String, headers: Map<String, String>, private
                 val position = PositionHolder()
                 while (active()) {
                     when (extractor.read(input, position)) {
-                        Extractor.RESULT_END_OF_INPUT -> break
+                        Extractor.RESULT_END_OF_INPUT -> {
+                            result = "eof"
+                            break
+                        }
                         Extractor.RESULT_SEEK -> throw UnsupportedOperationException()
                     }
                 }
             }
         } catch (_: UnsupportedOperationException) {
+            errorName = "unsupported"
             if (active()) failure = "unsupported-format"
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Exception messages can contain a complete playback URL or request headers.
+            errorName = error.javaClass.simpleName
             if (active()) failure = "flv-read"
         } finally {
+            Log.i(
+                "TVBoxLiveDirect",
+                "input ended code=$responseCode bytes=$bytesRead elapsedMs=${SystemClock.elapsedRealtime() - started} " +
+                    "result=$result error=$errorName active=${active()}",
+            )
             ended = true
             extractor.release()
         }

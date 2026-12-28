@@ -15,7 +15,7 @@ import kotlin.coroutines.resumeWithException
 
 /** Only these origins are contacted by the on-device resolvers. CDN URLs never get page cookies. */
 private val deviceLivePageOrigins = setOf(
-    "live.douyin.com", "live.kuaishou.com", "www.huya.com", "live.cdn.huya.com",
+    "live.douyin.com", "live.kuaishou.com", "www.huya.com", "live.cdn.huya.com", "mp.huya.com",
     "api.live.bilibili.com", "www.douyu.com", "m.douyu.com",
 )
 

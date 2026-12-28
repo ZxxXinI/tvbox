@@ -1,5 +1,9 @@
 ﻿# 平台直播（斗鱼）- 2026-08-01
 
+## 2026-12-28 21:12 - PR #23 虎牙快速取流接入与 ADB 验收
+
+- `DeviceHuyaMpResolver.kt`、`DeviceHuyaMpResolverTest.kt`：并入 PR #23 `b3994cb` 的公开 `mp.huya.com` 房间解析与本地 anti-code 签名；解决与 #25 的 `PlatformLiveRepository.kt` 冲突，保留 B 站登录/弹幕与现有快手公开目录地址复用。`DeviceLiveHttp` 允许 `mp.huya.com` 并复用限大小/可取消请求；只接受虎牙官方 CDN，放开真实接口返回的 `http` FLV，并用同一响应的 `sHlsUrl`/`sHlsAntiCode` 生成 HLS 备选。强制刷新/自动恢复回退原有 WebView 官方页面路径。测试覆盖多 CDN、HLS、外部域名/路径过滤、离线、取消、优先级及回退。5554 隔离签名 Release `com.tvbox.app.huyaqa`：先确认旧接入过滤 `http` 导致回退，修正后截图徽标为 `蓝光50M / FLV / AL 1/6`、`蓝光20M / FLV / AL 1/6`。998 与 485503 在 40–50 秒观测窗口持续换帧；518 曾 50 秒正常，密集复测有连接 EOF/缓冲；919191 一次经 Media3 回退约 36 秒、另一轮快速解析超时走旧方案后卡住。主机同一候选可连续读取 12 秒，HLS 返回有效 `#EXTM3U`；不宣称所有房间稳定。`DirectFlvInput.kt` 增加不含 URL/令牌的输入诊断（响应码、字节数、耗时、错误类名）。309 项单测通过，`lintVitalRelease`、正式证书、APK v2、16 KB 对齐通过。APK `app/build/outputs/tvbox-test-apks/TVBox-v1.5.2-pr23-huya-adb-tested-release.apk`，6,118,032 字节，SHA-256 `e83df4df449b560c79bdeebaf1384d9e7b99b2cc789486de2829c8fe687c24a6`。未发布新版本或改 OTA；详情见 `app/build/outputs/pr23-huya-qa/验收报告.md`。
+
 ## 2026-12-28 18:17 - 合入端侧弹幕与扫码登录
 
 - 准备以 #25 的上游提交为合并父节点，并保留本地已验收的弹幕、二维码、安全边界和生命周期修正。合并树同时保留 #23 的快手公开目录地址复用及对应测试，按现有校验规则处理平台公开下发地址，抽测仍未通过持续播放。未引入 #23 的虎牙本机重建防盗链签名实现，#23 不整单合并；虎牙播放逻辑沿用现有版本。此前在 5554 已验证三站实时弹幕与开关，用户反馈 #25 无问题。未改版本号、更新清单或安装任何新 APK。
