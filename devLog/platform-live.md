@@ -1,5 +1,28 @@
 ﻿# 平台直播（斗鱼）- 2026-08-01
 
+## 2026-12-28 18:17 - 合入端侧弹幕与扫码登录
+
+- 准备以 #25 的上游提交为合并父节点，并保留本地已验收的弹幕、二维码、安全边界和生命周期修正。合并树同时保留 #23 的快手公开目录地址复用及对应测试，按现有校验规则处理平台公开下发地址，抽测仍未通过持续播放。未引入 #23 的虎牙本机重建防盗链签名实现，#23 不整单合并；虎牙播放逻辑沿用现有版本。此前在 5554 已验证三站实时弹幕与开关，用户反馈 #25 无问题。未改版本号、更新清单或安装任何新 APK。
+
+## 2026-12-28 18:00 - PR #25 真实房间 ADB 验收
+
+- 5554 的独立签名 Release 在斗鱼、虎牙、B 站各抽一个真实房间，均出画并收到弹幕。实测菜单键打开设置、关闭不影响视频、返回房间列表；B 站样本退出到后台后须手动继续，随后画面和弹幕恢复。B 站二维码已显示，未使用账号完成登录，登录后画质及退出待复测。正式包未覆盖。详见 `app/build/outputs/pr25-qa/验收报告.md`。本轮未改源码。
+
+## 2026-12-28 17:37 - PR #25 端侧直播弹幕与 B 站扫码测试版
+
+- `DouyuDanmakuClient.kt`、`PlatformLiveDanmakuClient.kt`、`LiveDanmaku.kt`、`LiveDanmakuProtocol.kt`：斗鱼、虎牙、B 站弹幕端侧直连，限制包大小、解包和结构递归；未接入抖音、快手弹幕。
+- `AppSettings.kt`、`AppSettingsRepository.kt`、`LiveDanmakuOverlay.kt`、`PlatformLiveScreen.kt`：支持弹幕开关、字号、透明度及区域。遥控器菜单键和播放面板均可打开设置。停播、退房或退到后台时停止该房间的订阅；空闲画布不逐帧刷新。
+- `DeviceBilibiliSession.kt`、`BilibiliAccountDialogs.kt`、`PlatformLiveBrowserScreen.kt`、`TvBoxViewModel.kt`、`PlatformLiveRepository.kt`：增加电视和手机的 B 站账号入口、二维码、切换与本机退出；保留匿名播放回退和 #23 快手候选。修复匿名首次获取访客身份时可能重复获取同一协程锁的问题；限制账号请求重定向，校验二维码与弹幕连接域名。Cookie 放在应用私有存储，不通过 TVBox 服务转发；清晰度以 B 站实际返回为准。关闭登录弹窗或应用退后台时取消轮询。
+- `DeviceBilibiliSessionTest.kt`、`BilibiliHuyaDanmakuProtocolTest.kt`、`DouyuDanmakuProtocolTest.kt`：覆盖模拟扫码确认和退出、匿名初始化、弹幕协议。303 项单测通过。主机请求 B 站真实二维码接口返回成功，轮询返回待扫码码 86101；未使用实际账号，未验证设备弹幕、扫码确认或登录后的画质。ADB 仅发现 5560，未安装。
+- 签名 Release 测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.2-pr25-danmaku-bilibili-login-test-release.apk`，v1.5.2（10502），6101648 字节，SHA-256 `740d244014e28f958884643ac09b84c39c9502f03f742d806ec4f955f4f82f1a`。Release 关键 Lint、正式版同证书、v2 签名和 16 KB 对齐通过。未合并、未提交或对外发布。
+
+## 2026-12-28 14:13 - PR #23 快手公开列表取流与 ADB 回归
+
+- `DevicePlatformLiveDirectory.kt`、`PlatformLiveRepository.kt`：复用现有公开目录请求，内存缓存有上限；按房间所在页重取，强制刷新只使用本次列表响应，避免回用旧地址；受限或限流时停止。没有服务器回退。
+- `DevicePlatformLiveResolver.kt`：按已公开返回的清晰度候选选择，复用 CDN 域名、协议、端口及受限标记校验；不改平台下发的地址。不引入虎牙本地生成防盗链签名，保留旧虎牙流程。
+- 5554 现场发现快手目录 `living=false` 与公开候选同时出现，已修正这一判定；三个复测房间均开始读取 FLV，但仍有绿屏/停帧或反复缓冲，未通过连续播放验收。虎牙一个房间 40 秒观察窗口内出画且未换线，另一个房间换线后出画。见 `app/build/outputs/pr23-qa/验收报告.md`。
+- `KuaishouDirectoryPlaybackTest.kt` 新增五项；全量 289 项通过，关键 Release Lint、签名及 16 KB 对齐通过。APK `app/build/outputs/tvbox-test-apks/TVBox-v1.5.2-pr23-kuaishou-adb-test-release.apk`，SHA-256 `82124715b2b8909b45cb7ab9fde97abdc1b9bbce5663c283832f24ae33fa1dd3`。未合并、未发布。
+
 ## 2026-12-26 16:41 - 虎牙、斗鱼及快手直连修复与设备复测
 
 - 现象：虎牙静态页 FLV 取到短片段后断开，斗鱼元数据缺少直链并有别名跳转，快手遗漏嵌套清晰度信息。

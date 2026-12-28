@@ -61,6 +61,10 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
     val favorites = state.platformLiveDestination == PlatformLiveDestination.Favorites
     val favoriteFocus = remember { FocusRequester() }
     var restoreRoomFocus by remember { mutableStateOf(true) }
+    var accountsVisible by remember { mutableStateOf(false) }
+    if (accountsVisible && !state.bilibiliLoginDialogVisible) {
+        PlatformLiveAccountsDialog(state, actions, onDismiss = { accountsVisible = false })
+    }
     val favoritesEmpty = favorites && state.platformLiveRooms.isEmpty()
     LaunchedEffect(favoritesEmpty) {
         if (favoritesEmpty || state.platformLiveSites.isEmpty()) favoriteFocus.requestPlayerControlFocus()
@@ -93,6 +97,11 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 MobilePageHeading(if (favorites) "收藏的直播间" else "直播") {
+                    if (!favorites) {
+                        androidx.compose.material3.TextButton(onClick = { accountsVisible = true }) {
+                            Text("账号", color = TvColors.TextPrimary, maxLines = 1)
+                        }
+                    }
                     androidx.compose.material3.TextButton(onClick = onFavorites) {
                         Text(if (favorites) "返回" else "☆ 收藏", color = TvColors.TextPrimary, maxLines = 1)
                     }
@@ -159,7 +168,17 @@ internal fun PlatformLiveBrowserScreen(state: TvBoxUiState, actions: TvBoxViewMo
                             } else {
                                 Text("直播", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                             }
-                            if (!usePlatformRail) PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PlatformLiveOption(
+                                    text = "账号管理",
+                                    selected = accountsVisible,
+                                    onClick = { accountsVisible = true },
+                                )
+                                if (!usePlatformRail) PlatformLiveFavoriteOption(favorites, favoriteFocus, onFavorites)
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         if (!usePlatformRail && state.platformLiveSites.isNotEmpty()) {

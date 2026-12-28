@@ -12,6 +12,7 @@ import com.tvbox.app.data.isAiModelId
 import com.tvbox.app.data.resolveCustomAiApiKey
 import com.tvbox.app.data.AiRecommendationRepository
 import com.tvbox.app.data.AppUpdateRepository
+import com.tvbox.app.data.BilibiliLoginStatus
 import com.tvbox.app.data.DefaultAiRecommendationRepository
 import com.tvbox.app.data.DefaultMovieRepository
 import com.tvbox.app.data.DefaultLiveRepository
@@ -220,6 +221,12 @@ data class TvBoxUiState(
     val platformLiveSites: List<PlatformLiveSite> = emptyList(),
     val platformLiveFavorites: List<PlatformLiveRoom> = emptyList(),
     val platformLiveFavoriteError: String? = null,
+    val bilibiliLogin: BilibiliLoginStatus? = null,
+    val bilibiliLoginStatusError: String? = null,
+    val bilibiliLoginDialogVisible: Boolean = false,
+    val bilibiliLoginSwitching: Boolean = false,
+    val bilibiliLoginQrUrl: String? = null,
+    val bilibiliLoginMessage: String = "",
     val platformLivePlayerReturnDestination: PlatformLiveDestination = PlatformLiveDestination.Rooms,
     val platformLiveSelectedSite: PlatformLiveSite? = null,
     val platformLiveParentCategories: List<PlatformLiveParentCategory> = emptyList(),
@@ -366,6 +373,8 @@ class TvBoxViewModel(
     private var activeTvSourceForm: PhoneFormServer? = null
     private var platformLiveJob: Job? = null
     private var platformLiveResolveJob: Job? = null
+    private var bilibiliLoginJob: Job? = null
+    private var bilibiliStatusJob: Job? = null
     private var platformLiveRecoveryInProgress = false
     private var deviceLiveRefreshedDuringRecovery = false
     private val platformLiveFavoritesMutex = Mutex()
@@ -742,6 +751,7 @@ class TvBoxViewModel(
 
     fun openPlatformLive() {
         if (_state.value.screen == TvScreen.AiRecommend) cancelAiLookup()
+        refreshBilibiliLoginStatus()
         _state.update {
             it.copy(
                 screen = TvScreen.PlatformLive,
@@ -754,6 +764,110 @@ class TvBoxViewModel(
             loadPlatformLiveSites()
         } else {
             returnToPlatformLiveBrowse()
+        }
+    }
+
+    fun refreshBilibiliLoginStatus() {
+        bilibiliStatusJob?.cancel()
+        _state.update { it.copy(bilibiliLoginStatusError = null) }
+        bilibiliStatusJob = viewModelScope.launch {
+            try {
+                val status = platformLiveRepository.bilibiliLoginStatus()
+                _state.update { it.copy(bilibiliLogin = status, bilibiliLoginStatusError = null) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _state.update { it.copy(bilibiliLoginStatusError = "暂时无法检查 B站账号") }
+            }
+        }
+    }
+
+    fun openBilibiliLoginDialog() = openBilibiliLoginDialogInternal(forceQrcode = false)
+
+    fun switchBilibiliAccount() = openBilibiliLoginDialogInternal(forceQrcode = true)
+
+    private fun openBilibiliLoginDialogInternal(forceQrcode: Boolean) {
+        bilibiliLoginJob?.cancel()
+        val alreadyLoggedIn = _state.value.bilibiliLogin?.loggedIn == true
+        val showAccountOnly = alreadyLoggedIn && !forceQrcode
+        _state.update {
+            it.copy(
+                bilibiliLoginDialogVisible = true,
+                bilibiliLoginSwitching = forceQrcode && alreadyLoggedIn,
+                bilibiliLoginQrUrl = null,
+                bilibiliLoginMessage = if (showAccountOnly) "" else "正在获取二维码…",
+            )
+        }
+        if (showAccountOnly) return
+        bilibiliLoginJob = viewModelScope.launch {
+            try {
+                repeat(5) {
+                    val qrcode = platformLiveRepository.bilibiliLoginQrcode()
+                    _state.update { it.copy(bilibiliLoginQrUrl = qrcode.url, bilibiliLoginMessage = "请用 B站 App 扫码") }
+                    var pollFailures = 0
+                    polling@ for (pollIndex in 0 until 100) {
+                        delay(2_000L)
+                        val poll = try {
+                            platformLiveRepository.bilibiliLoginPoll(qrcode.qrcodeKey)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            if (++pollFailures >= 3) {
+                                _state.update { it.copy(bilibiliLoginQrUrl = null, bilibiliLoginMessage = "无法获取扫码状态，请关闭后重试") }
+                                return@launch
+                            }
+                            _state.update { it.copy(bilibiliLoginMessage = "暂时无法检查扫码状态，正在重试…") }
+                            continue@polling
+                        }
+                        pollFailures = 0
+                        _state.update { it.copy(bilibiliLoginMessage = poll.message) }
+                        when (poll.state) {
+                            "success" -> {
+                                refreshBilibiliLoginStatus()
+                                delay(900L)
+                                closeBilibiliLoginDialog()
+                                return@launch
+                            }
+                            "expired" -> break@polling
+                            "error" -> {
+                                _state.update { it.copy(bilibiliLoginQrUrl = null) }
+                                return@launch
+                            }
+                        }
+                    }
+                    _state.update { it.copy(bilibiliLoginQrUrl = null, bilibiliLoginMessage = "二维码已过期，正在刷新…") }
+                }
+                _state.update { it.copy(bilibiliLoginMessage = "扫码超时，请关闭后重试") }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _state.update { it.copy(bilibiliLoginQrUrl = null, bilibiliLoginMessage = "无法获取 B站登录二维码，请关闭后重试") }
+            }
+        }
+    }
+
+    fun closeBilibiliLoginDialog() {
+        bilibiliLoginJob?.cancel()
+        bilibiliLoginJob = null
+        _state.update { it.copy(bilibiliLoginDialogVisible = false, bilibiliLoginSwitching = false, bilibiliLoginQrUrl = null) }
+    }
+
+    fun logoutBilibili() {
+        closeBilibiliLoginDialog()
+        bilibiliStatusJob?.cancel()
+        viewModelScope.launch {
+            runCatching { platformLiveRepository.bilibiliLogout() }
+                .onFailure { error -> _state.update { it.copy(bilibiliLoginMessage = error.userMessage()) } }
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            bilibiliLogin = BilibiliLoginStatus(loggedIn = false),
+                            bilibiliLoginStatusError = null,
+                            bilibiliLoginMessage = "已退出登录",
+                        )
+                    }
+                    closeBilibiliLoginDialog()
+                }
         }
     }
 
@@ -1286,6 +1400,23 @@ class TvBoxViewModel(
 
     fun updatePlaybackAgentAutoSwitch(enabled: Boolean) {
         val settings = _state.value.appSettings.copy(playbackAgentAutoSwitchEnabled = enabled)
+        saveSettings(settings)
+        _state.update { it.copy(appSettings = settings) }
+    }
+
+    fun updateDanmakuSettings(
+        enabled: Boolean? = null,
+        fontSizeSp: Int? = null,
+        alphaPercent: Int? = null,
+        areaPercent: Int? = null,
+    ) {
+        val current = _state.value.appSettings
+        val settings = current.copy(
+            platformLiveDanmakuEnabled = enabled ?: current.platformLiveDanmakuEnabled,
+            danmakuFontSizeSp = (fontSizeSp ?: current.danmakuFontSizeSp).coerceIn(14, 40),
+            danmakuAlphaPercent = (alphaPercent ?: current.danmakuAlphaPercent).coerceIn(20, 100),
+            danmakuAreaPercent = (areaPercent ?: current.danmakuAreaPercent).coerceIn(20, 100),
+        )
         saveSettings(settings)
         _state.update { it.copy(appSettings = settings) }
     }
@@ -2933,6 +3064,10 @@ class TvBoxViewModel(
 
     fun goBack(): Boolean {
         val current = _state.value
+        if (current.bilibiliLoginDialogVisible) {
+            closeBilibiliLoginDialog()
+            return true
+        }
         if (current.phoneSearchDialogVisible) {
             closePhoneSearchDialog()
             return true

@@ -44,19 +44,7 @@ internal class DevicePlatformLiveResolver(
                 DeviceLiveSite.Kuaishou -> parseKuaishou(body, id)
                 DeviceLiveSite.Bilibili -> error("Handled above")
             }
-            val staticLines = ticket.lines.mapNotNull { source ->
-                val address = source.url.takeIf { it.length in 1..8192 }?.toHttpUrlOrNull() ?: return@mapNotNull null
-                if (address.encodedUsername.isNotEmpty() || address.encodedPassword.isNotEmpty() ||
-                    address.port != address.defaultPort() || address.fragment != null ||
-                    !site.cdnDomains.any { address.host == it || address.host.endsWith(".$it") }
-                ) return@mapNotNull null
-                val protocol = when {
-                    address.encodedPath.endsWith(".m3u8", true) || address.encodedPath.endsWith(".m3u", true) -> "hls"
-                    address.encodedPath.endsWith(".flv", true) -> "flv"
-                    else -> source.protocol ?: return@mapNotNull null
-                }
-                PlatformLiveStreamCandidate(source.label.ifBlank { address.host }, protocol, address.toString())
-            }.distinctBy { it.url }.take(16)
+            val staticLines = ticket.lines.mapNotNull(site::candidate).distinctBy { it.url }.take(16)
             // Huya's HTML preview can end after one short burst. Use the public mobile player's
             // active stream, never a mixture of its headers and the desktop preview URLs.
             val origin = roomPlayerOrigin(site.id)
@@ -112,9 +100,26 @@ private enum class DeviceLiveSite(
         Douyu -> "https://www.douyu.com/betard/$id"
         else -> "$publicRoomBase$id"
     }
+
+    fun candidate(source: DeviceLiveLine): PlatformLiveStreamCandidate? {
+        val address = source.url.takeIf { it.length in 1..8192 }?.toHttpUrlOrNull() ?: return null
+        if (address.encodedUsername.isNotEmpty() || address.encodedPassword.isNotEmpty() ||
+            address.port != address.defaultPort() || address.fragment != null ||
+            !cdnDomains.any { address.host == it || address.host.endsWith(".$it") }
+        ) return null
+        val protocol = when {
+            address.encodedPath.endsWith(".m3u8", true) || address.encodedPath.endsWith(".m3u", true) -> "hls"
+            address.encodedPath.endsWith(".flv", true) -> "flv"
+            else -> source.protocol ?: return null
+        }
+        return PlatformLiveStreamCandidate(source.label.ifBlank { address.host }, protocol, address.toString())
+    }
 }
 
 private data class DeviceLiveLine(val url: String, val protocol: String? = null, val label: String = "")
+internal fun bilibiliDeviceLiveCandidate(url: String, protocol: String): PlatformLiveStreamCandidate? =
+    DeviceLiveSite.Bilibili.candidate(DeviceLiveLine(url, protocol))
+
 private data class DeviceLiveTicket(
     val lines: List<DeviceLiveLine>, val title: String = "", val anchor: String = "", val quality: String = "",
 )
@@ -337,6 +342,51 @@ private fun collectKuaishou(value: JsonElement?, depth: Int, protocol: String? =
         else -> emptyList()
     }
 }
+
+/** Reuse only playback URLs explicitly issued to anonymous viewers in the public directory. */
+internal fun kuaishouDirectoryStream(room: PlatformLiveRoom, entry: JsonObject): ResolvedPlatformLiveStream? {
+    val stream = entry.obj("liveStream")
+    // Directory items may have living=false even while they advertise public playback variants.
+    if (entry.text("isLiving").lowercase() in setOf("0", "false") ||
+        stream?.text("living")?.lowercase() in setOf("0", "false")
+    ) return null
+    if (entry["errorType"] is JsonObject || listOfNotNull(
+            entry, entry.obj("author"), entry.obj("config"), entry.obj("status"), stream,
+        ).any(::isKuaishouRestricted)
+    ) throw DeviceLiveDirectoryAccessException("快手当前房间未提供公开播放权限")
+    val play = entry["playUrls"] ?: stream?.get("playUrls")
+    val manifests = when (play) {
+        is JsonArray -> play.take(16).mapNotNull { it as? JsonObject }
+        is JsonObject -> listOf(play)
+        else -> emptyList()
+    }
+    val site = DeviceLiveSite.Kuaishou
+    val variants = manifests.flatMap { manifest ->
+        if (isKuaishouRestricted(manifest)) return@flatMap emptyList()
+        val avc = manifest.obj("h264") ?: manifest
+        val format = avc.text("codec").ifBlank { avc.text("videoCodec") }.lowercase()
+        if (isKuaishouRestricted(avc) || format in setOf("hevc", "h265", "h.265")) return@flatMap emptyList()
+        val set = avc.obj("adaptationSet") ?: return@flatMap emptyList()
+        if (isKuaishouRestricted(set)) return@flatMap emptyList()
+        set.items("representation").take(24).mapNotNull { variant ->
+            if (isKuaishouRestricted(variant) || variant.enabled("hidden")) return@mapNotNull null
+            val label = variant.text("name").ifBlank { variant.text("shortName") }
+            val candidate = site.candidate(DeviceLiveLine(variant.text("url"), label = label)) ?: return@mapNotNull null
+            Triple(variant.text("bitrate").toIntOrNull() ?: 0, label, candidate)
+        }
+    }.sortedByDescending { it.first }
+    val hls = site.candidate(DeviceLiveLine(entry.text("hlsPlayUrl").ifBlank { stream?.text("hlsPlayUrl").orEmpty() }, "hls"))
+    val candidates = (variants.map { it.third } + listOfNotNull(hls)).distinctBy { it.url }.take(16)
+    if (candidates.isEmpty()) return null
+    return ResolvedPlatformLiveStream(
+        room.id, room.title, room.anchor, variants.firstOrNull()?.second.orEmpty().ifBlank { "自动" },
+        mapOf("Referer" to site.publicRoomBase.substringBefore("/u/") + "/", "User-Agent" to DEVICE_LIVE_AGENT),
+        candidates,
+    )
+}
+
+private fun isKuaishouRestricted(value: JsonObject): Boolean =
+    isRestricted(value) || value.enabled("privateLive") || value.enabled("needLoginToWatchHD")
 
 private fun mapLines(element: JsonElement?, protocol: String): List<DeviceLiveLine> {
     val values = when (element) {

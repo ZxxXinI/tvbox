@@ -4,13 +4,16 @@ import com.tvbox.app.domain.PlatformLiveCategory
 import com.tvbox.app.domain.PlatformLiveParentCategory
 import com.tvbox.app.domain.PlatformLiveRoom
 import com.tvbox.app.domain.PlatformLiveSite
+import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,8 +29,51 @@ internal val builtinLiveSites = listOf(
 )
 
 internal class DevicePlatformLiveDirectory(
+    private val nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
     private val fetch: suspend (String, Map<String, String>) -> DeviceLiveResponse = DeviceLiveHttp()::get,
 ) {
+    private data class RoomKey(val category: String, val id: String)
+    private data class DirectoryEntry(
+        val page: Int, val timeMs: Long, val stream: ResolvedPlatformLiveStream?, val denied: Boolean,
+    ) {
+        fun publicStream(): ResolvedPlatformLiveStream? {
+            if (denied) throw DeviceLiveDirectoryAccessException("快手当前房间未提供公开播放权限")
+            return stream
+        }
+    }
+    private val kuaishouEntries = object : LinkedHashMap<RoomKey, DirectoryEntry>(32, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RoomKey, DirectoryEntry>?) = size > 256
+    }
+
+    suspend fun kuaishouPlayback(room: PlatformLiveRoom, forceRefresh: Boolean): ResolvedPlatformLiveStream? {
+        if (room.site != "kuaishou" ||
+            (room.categoryId != RECOMMENDED && !room.categoryId.matches(Regex("[0-9]{1,20}")))
+        ) return null
+        val key = RoomKey(room.categoryId, room.roomId)
+        val old = synchronized(kuaishouEntries) {
+            if (forceRefresh) kuaishouEntries.remove(key) else kuaishouEntries[key]
+        }
+        if (!forceRefresh && old != null && nowMs() - old.timeMs in 0 until 10 * 60_000L) {
+            return old.publicStream()
+        }
+        // A refresh consumes entries from this response only; a cache hit cannot resurrect an old URL.
+        return withTimeoutOrNull(11_500L) {
+            val pages = old?.let { listOf(it.page) } ?: (1..3).toList()
+            for (p in pages) {
+                val (page, entries) = try {
+                    kuaishouPage(room.categoryId, p)
+                } catch (e: DeviceLiveDirectoryAccessException) {
+                    throw e
+                } catch (_: IOException) {
+                    break
+                }
+                entries[key]?.let { return@withTimeoutOrNull it.publicStream() }
+                if (p >= page.pageCount) break
+            }
+            null
+        }
+    }
+
     suspend fun categories(site: String): PlatformLiveCategoryTree = withContext(Dispatchers.Default) {
         val groups = when (site) {
             "douyu" -> douyuCategories()
@@ -113,22 +159,42 @@ internal class DevicePlatformLiveDirectory(
                         room.obj("room_view_stats")?.str("display_value", "display_short").orEmpty())
                 })
             }
-            "kuaishou" -> {
-                val id = if (recommended) "1" else category
-                val route = if (id.length < 7) "gameboard" else "non-gameboard"
-                val data = json("${KUAISHOU}live_api/$route/list?filterType=0&pageSize=20&gameId=$id&page=$p", KUAISHOU)
-                    .obj("data") ?: directoryUnavailable()
-                val rows = data.rows("list")
-                val more = data.str("hasMore").let { if (it.isEmpty()) rows.size >= 20 else it in setOf("1", "true") }
-                pageOf(p, if (more && rows.isNotEmpty()) p + 1 else p, rows.mapNotNull {
-                    val author = it.obj("author")
-                    liveRoom(site, category, author?.str("id").orEmpty().ifBlank { it.str("authorId", "userId") },
-                        it.str("caption", "title"), author?.str("name").orEmpty(), it.str("poster"), it.str("watchingCount"))
-                })
-            }
+            "kuaishou" -> kuaishouPage(category, p).first
             else -> throw IOException("不支持的平台")
         }
     }
+
+    private suspend fun kuaishouPage(category: String, page: Int): Pair<PlatformLiveRoomsPage, Map<RoomKey, DirectoryEntry>> =
+        withContext(Dispatchers.Default) {
+            val id = if (category == RECOMMENDED) "1" else category
+            if (!id.matches(Regex("[0-9]{1,20}"))) directoryUnavailable()
+            val route = if (id.length < 7) "gameboard" else "non-gameboard"
+            val root = json("${KUAISHOU}live_api/$route/list?filterType=0&pageSize=20&gameId=$id&page=$page", KUAISHOU)
+            val data = root.obj("data") ?: directoryUnavailable()
+            if (root["errorType"] is JsonObject || data["errorType"] is JsonObject) {
+                throw DeviceLiveDirectoryAccessException("快手平台限制访问，未继续请求")
+            }
+            if (data["list"] !is JsonArray) directoryUnavailable()
+            val rows = data.rows("list")
+            val more = data.str("hasMore").let { if (it.isEmpty()) rows.size >= 20 else it in setOf("1", "true") }
+            val entries = linkedMapOf<RoomKey, DirectoryEntry>()
+            val timestamp = nowMs()
+            val rooms = rows.mapNotNull { row ->
+                val author = row.obj("author")
+                val room = liveRoom("kuaishou", category, author?.str("id").orEmpty().ifBlank { row.str("authorId", "userId") },
+                    row.str("caption", "title"), author?.str("name").orEmpty(), row.str("poster"), row.str("watchingCount"))
+                    ?: return@mapNotNull null
+                val entry = try {
+                    DirectoryEntry(page, timestamp, kuaishouDirectoryStream(room, row), denied = false)
+                } catch (_: DeviceLiveDirectoryAccessException) {
+                    DirectoryEntry(page, timestamp, null, denied = true)
+                }
+                entries.putIfAbsent(RoomKey(category, room.roomId), entry)
+                room
+            }
+            synchronized(kuaishouEntries) { kuaishouEntries.putAll(entries) }
+            pageOf(page, if (more && rows.isNotEmpty()) page + 1 else page, rooms) to entries
+        }
 
     private suspend fun douyuCategories(): List<DirectoryGroup> {
         val data = json("https://m.douyu.com/api/cate/list", "https://m.douyu.com/").obj("data") ?: directoryUnavailable()
@@ -173,8 +239,8 @@ internal class DevicePlatformLiveDirectory(
 
     private suspend fun text(url: String, referer: String = url.substringBeforeLast('/') + "/"): String {
         val r = fetch(url, mapOf("User-Agent" to DEVICE_LIVE_AGENT, "Referer" to referer))
-        if (r.code in setOf(401, 403, 412)) throw IOException("平台限制访问，未继续请求")
-        if (r.code == 429) throw IOException("平台请求过于频繁，请稍后重试")
+        if (r.code in setOf(401, 403, 412)) throw DeviceLiveDirectoryAccessException("平台限制访问，未继续请求")
+        if (r.code == 429) throw DeviceLiveDirectoryAccessException("平台请求过于频繁，请稍后重试")
         if (r.code !in 200..299) throw IOException("平台目录请求失败（HTTP ${r.code}）")
         return r.body
     }
@@ -185,7 +251,9 @@ internal class DevicePlatformLiveDirectory(
         catch (_: IllegalArgumentException) { null } ?: directoryUnavailable()
         val code = root.str("code")
         if (code.isNotEmpty() && code != "0") {
-            if (code.removePrefix("-") in setOf("101", "352", "401", "403", "412")) throw IOException("平台限制访问，未继续请求")
+            if (code.removePrefix("-") in setOf("101", "352", "401", "403", "412", "429")) {
+                throw DeviceLiveDirectoryAccessException("平台限制访问，未继续请求")
+            }
             directoryUnavailable()
         }
         return root
@@ -224,3 +292,4 @@ private fun JsonObject.str(vararg keys: String): String = keys.firstNotNullOfOrN
 }.orEmpty()
 private fun JsonObject.rows(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 private fun directoryUnavailable(): Nothing = throw IOException("平台未返回可用的公开目录")
+internal class DeviceLiveDirectoryAccessException(message: String) : IOException(message)
