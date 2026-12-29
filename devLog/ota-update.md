@@ -1,5 +1,10 @@
 ﻿# OTA 更新 - 2026-06-25
 
+## 2026-12-29 10:04 - TVBox v1.5.3 非强制更新
+
+- GitHub 和 Gitee 的发布附件通过匿名下载校验后，`update.json` 提升至 1.5.3（10503），`force=false`。主分支的清单字节与发行附件一致，使用 Gitee 下载并校验 APK 大小和 SHA-256。[发行记录](release.md)
+
+
 ## 2026-12-26 17:58 - TVBox v1.5.2 非强制更新
 
 - 双平台正式附件匿名核验通过后，`update.json` 升至 1.5.2（10502），`force=false`，使用 Gitee 正式签名 APK。更新提示沿用确认文案的七项变动。[发布记录](release.md)
