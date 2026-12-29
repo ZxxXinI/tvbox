@@ -13,3 +13,32 @@ signing/
 # Python acceptance tooling caches
 __pycache__/
 *.py[cod]
+.codex/
+.playwright-cli/
+.workbuddy/
+platform_live_server.zip
+*.log
+# ===== 本地参考资料 / 旧版本工程 =====
+/Android4.4/
+/reference/
+/tvbox_android6/
+
+# ===== 临时文档 / 补丁 =====
+/MacCMS_API_Doc.md
+/PLAN.md
+/overview.md
+/TVBox-issue22-update-focus.patch
+/devLog/android4-4-rules.md
+
+# ===== 中文命名的说明文档（用通配避免手打错） =====
+/app/网飞*说明.md
+/docs/TVBox-Android4-*.md
+/docs/flexus-*.md
+/电视盒子*.md
+
+# ===== 设计稿 / 截图 =====
+/docs/design/ai-custom-api/
+/docs/design/default-green-home/
+/docs/design/home-source-latency/
+/docs/screenshots/live.png
+/plan/

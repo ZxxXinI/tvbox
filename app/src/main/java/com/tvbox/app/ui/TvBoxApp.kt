@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.ime
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,20 +69,28 @@ import com.tvbox.app.domain.continueWatching
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.DialogProperties
 import com.tvbox.app.domain.Category
 import com.tvbox.app.domain.HomeCatalogFilters
 import com.tvbox.app.domain.homeCatalogKind
@@ -313,23 +324,68 @@ private fun AppUpdateDialog(
     val confirmEnabled = !state.updateDownloading && !state.updateExporting
     val confirmFocus = remember { FocusRequester() }
     var initialFocusRequested by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val config = LocalConfiguration.current
+    val shortLandscape = config.screenHeightDp < 480 && config.screenWidthDp > config.screenHeightDp
+    val scrollThumb = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
     AlertDialog(
+        modifier = Modifier
+            .then(if (shortLandscape) Modifier.widthIn(max = 580.dp).fillMaxWidth(0.92f) else Modifier)
+            .onPreviewKeyEvent { event ->
+                // Keep normal focus navigation when "Save APK" is available in the body.
+                if (downloadedApkPath != null) return@onPreviewKeyEvent false
+                val direction = when (event.key) {
+                    Key.DirectionUp -> -1
+                    Key.DirectionDown -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (scroll.viewportSize <= 0 || scroll.maxValue <= 0) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    scroll.dispatchRawDelta(direction * scroll.viewportSize * 0.3f)
+                }
+                true
+            },
+        properties = DialogProperties(usePlatformDefaultWidth = !shortLandscape),
         onDismissRequest = actions::dismissUpdateDialog,
         title = {
             Text("发现新版本 ${update.versionName}")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        drawContent()
+                        val range = scroll.maxValue
+                        if (range <= 0 || range == Int.MAX_VALUE || size.height <= 0f) return@drawWithContent
+                        val thumbHeight = (size.height * size.height / (size.height + range))
+                            .coerceIn(16.dp.toPx().coerceAtMost(size.height), size.height)
+                        val width = 3.dp.toPx()
+                        drawRoundRect(
+                            color = scrollThumb,
+                            topLeft = Offset(size.width - width, (size.height - thumbHeight) * scroll.value / range),
+                            size = Size(width, thumbHeight),
+                            cornerRadius = CornerRadius(width / 2),
+                        )
+                    }
+                    .verticalScroll(scroll)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     text = "当前版本可更新到 ${update.versionName}，请选择是否现在更新。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (update.changelog.isNotEmpty()) {
-                    Text(
-                        text = update.changelog.joinToString(separator = "\n") { "- $it" },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        update.changelog.forEach { change ->
+                            Text(
+                                text = "• $change",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
                 if (state.updateDownloading) {
                     val progress = state.updateDownloadProgress
