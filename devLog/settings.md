@@ -1,5 +1,11 @@
 ﻿# Settings - 2026-06-28
 
+## 2026-12-29 09:39 - 高级播放设置的遥控器焦点
+
+- `SettingsScreen.kt`：重新组合播放设置面板前，将焦点移到仍存在的「播放」分类，避免旧焦点随面板销毁后被系统分到「设备与外观」。进入后聚焦高级页第一项；退出后恢复高级播放入口。手机路径不变。
+- ADB 5554 隔离签名包复现旧版问题；修复后确认键进入正常，高级页可操作，系统返回和「返回播放设置」均保留分类，返回后可确认重新进入；使用 ADB 鼠标输入点击入口也正常。无须临时绕路。
+- 主包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.2-advanced-playback-focus-watch-next-test-release.apk`：v1.5.2（10502），6,118,228 字节，SHA-256 `ec1a319287c039e8ddb5579adc59adca14f61364c7bc0dcf0ac66c780409582f`。316 项单测、关键 Lint、正式签名与 16 KB 对齐通过，不发布、不变更 OTA。
+
 ## 2026-12-26 10:16 - 新版设置页签名 Release 测试包
 
 - 本地测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.1-settings-sidebar-test-release.apk`，版本 1.5.1（10501），5806736 字节。SHA-256：`39a8dc4e85e69b30eb37e2f9bbdb315016784b3e0f43e28506fc3dcb6e5090a8`。

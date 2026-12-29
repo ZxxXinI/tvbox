@@ -62,6 +62,12 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
     }
     var category by remember { mutableStateOf(if (fromAi) SettingsCategory.Ai else SettingsCategory.Appearance) }
     var advancedPlayback by remember { mutableStateOf(false) }
+    fun showAdvancedPlayback(show: Boolean) {
+        // The right panel is replaced. Move focus to the surviving Playback tab first,
+        // so Compose doesn't auto-focus the first tab and change the category.
+        if (!mobile) workspaceFocus.category(SettingsCategory.Playback).requestFocus()
+        advancedPlayback = show
+    }
     var editor by remember { mutableStateOf<SettingsEditor?>(null) }
     val dismiss = { editor = null }
     val openAiEditor = { if (mobile) editor = SettingsEditor.MobileAi else actions.openAiConfigDialog() }
@@ -256,7 +262,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
 
     val backFromCategory = {
         when {
-            advancedPlayback -> advancedPlayback = false
+            advancedPlayback -> showAdvancedPlayback(false)
             mobilePage != null && !fromAi -> mobilePage = null
             else -> actions.goBack()
         }
@@ -309,7 +315,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                     SettingsDivider()
                     SettingsRow("线路质量统计", "查看") { editor = SettingsEditor.Statistics }
                     Spacer(Modifier.height(12.dp))
-                    SettingsRow("返回播放设置") { advancedPlayback = false }
+                    SettingsRow("返回播放设置") { showAdvancedPlayback(false) }
                 } else {
                     SettingsSectionLabel("画面显示")
                     SettingsSwitchRow(
@@ -344,7 +350,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                     SettingsRow(
                         "高级播放设置", "解码、去广告、线路统计",
                         modifier = Modifier.focusRequester(advancedEntryFocus), valueMaxLines = 2,
-                    ) { advancedPlayback = true }
+                    ) { showAdvancedPlayback(true) }
                 }
             }
             SettingsCategory.Video -> {
