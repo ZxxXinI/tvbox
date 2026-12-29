@@ -89,6 +89,29 @@ import org.junit.Test
 
 class TvBoxBrowseRecoveryTest {
     @Test
+    fun watchNextColdStartWaitsForSourcePickerThenRestoresMatchingEpisode() = runBlocking {
+        withViewModel(settings = Settings(AppSettings(homeSourcePromptHandled = false))) { vm ->
+            vm.resumeFromWatchNext(history.apiLineId, history.movieId)
+            val setup = vm.await { it.homeSourcePicker != null }
+            assertEquals(TvScreen.Home, setup.screen)
+            vm.dismissHomeSourcePicker()
+            val resumed = vm.await { it.historyResume != null }
+            assertEquals(history, resumed.historyResume?.item)
+            assertEquals(history.episodeIndex, resumed.selectedEpisodeIndex)
+            assertEquals(TvScreen.History, resumed.detailReturnScreen)
+        }
+    }
+
+    @Test
+    fun watchNextMissingItemFallsBackToHistory() = runBlocking {
+        withViewModel { vm ->
+            vm.resumeFromWatchNext("missing", history.movieId)
+            val current = vm.await { it.screen == TvScreen.History }
+            assertNull(current.historyResume)
+        }
+    }
+
+    @Test
     fun selectingTitleSuggestionFillsSearchBoxAndImmediatelySearchesOnce() = runBlocking {
         val typed = mutableListOf<String>()
         val searched = mutableListOf<String>()

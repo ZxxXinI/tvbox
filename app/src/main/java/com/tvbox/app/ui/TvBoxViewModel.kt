@@ -85,6 +85,7 @@ import com.tvbox.app.domain.PlatformLiveRoom
 import com.tvbox.app.domain.PlatformLiveSite
 import com.tvbox.app.domain.ResolvedPlatformLiveStream
 import com.tvbox.app.domain.WatchHistoryItem
+import com.tvbox.app.domain.continueWatching
 import com.tvbox.app.domain.TvTheme
 import com.tvbox.app.domain.VideoDecoderMode
 import com.tvbox.app.domain.TvFontScale
@@ -365,6 +366,8 @@ class TvBoxViewModel(
     private var titleSuggestionJob: Job? = null
     private var detailJob: Job? = null
     private var historyResumeJob: Job? = null
+    private var watchNextResumeJob: Job? = null
+    private val initializationJob: Job
     private var retryDetailRequest: (() -> Unit)? = null
     private var liveJob: Job? = null
     private var tvSubscriptionRefreshJob: Job? = null
@@ -402,7 +405,7 @@ class TvBoxViewModel(
             )
         }
         loadPlatformLiveFavorites()
-        viewModelScope.launch {
+        initializationJob = viewModelScope.launch {
             val settings = runCatching { appSettingsRepository.getSettings() }
                 .getOrDefault(AppSettings())
             videoSourceCatalogRepository?.loadCachedSources()?.let(repository::replaceDefaultApiLines)
@@ -2314,6 +2317,24 @@ class TvBoxViewModel(
                 .onSuccess { snapshot ->
                     _state.update { it.copy(playbackHealth = snapshot) }
                 }
+        }
+    }
+
+    /** 主屏「接下来播放」点进来：按线路 + 影片 id 找到历史记录，从上次的线路、集数、进度继续。 */
+    fun resumeFromWatchNext(apiLineId: String, movieId: Int) {
+        watchNextResumeJob?.cancel()
+        watchNextResumeJob = viewModelScope.launch {
+            initializationJob.join()
+            state.first { it.homeSourcePicker == null }
+            val item = try {
+                historyRepository.getHistory().continueWatching(Int.MAX_VALUE)
+                    .firstOrNull { it.apiLineId == apiLineId && it.movieId == movieId }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (item != null) resumeHistory(item, returnScreen = TvScreen.History) else openHistory()
         }
     }
 
