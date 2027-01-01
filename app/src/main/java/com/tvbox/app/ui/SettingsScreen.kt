@@ -61,6 +61,7 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         mutableStateOf<MobileSettingsPage?>(if (mobile && fromAi) MobileSettingsPage.Ai else null)
     }
     var category by remember { mutableStateOf(if (fromAi) SettingsCategory.Ai else SettingsCategory.Appearance) }
+    var feedbackFormNonce by remember { mutableIntStateOf(0) }
     var advancedPlayback by remember { mutableStateOf(false) }
     fun showAdvancedPlayback(show: Boolean) {
         // The right panel is replaced. Move focus to the surviving Playback tab first,
@@ -465,9 +466,22 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
                     }
                 }
             }
+            SettingsCategory.Feedback -> key(feedbackFormNonce) {
+                val categoryFocus = workspaceFocus.category(SettingsCategory.Feedback)
+                FeedbackSettings(settings.deviceMode, contentEntry, mobile, categoryFocus) {
+                    if (mobile) backFromCategory()
+                    else {
+                        categoryFocus.requestFocus()
+                        feedbackFormNonce++
+                    }
+                }
+            }
         }
     }
-    val title = if (advancedPlayback) "高级播放设置" else activeMobilePage?.label ?: category.label
+    val title = when {
+        advancedPlayback -> "高级播放设置"
+        else -> activeMobilePage?.label ?: category.label
+    }
     if (mobile) MobileSettingsDetail(title, backFromCategory, settingsContent)
     else SettingsWorkspace(
         category = category,

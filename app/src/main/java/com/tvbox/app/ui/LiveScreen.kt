@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -187,9 +189,8 @@ private fun LivePlayerScreen(
     val playerFocusRequester = remember { FocusRequester() }
     BindPlaybackSession(session, player)
     var channelListVisible by remember { mutableStateOf(false) }
-    var infoOpen by remember { mutableStateOf(false) }
-    var restoreInfoFocus by remember { mutableStateOf(false) }
-    val infoFocus = remember { FocusRequester() }
+    var channelListInteraction by remember { mutableIntStateOf(0) }
+    var channelListPointerDown by remember { mutableStateOf(false) }
     var sourcePickerVisible by remember { mutableStateOf(false) }
     var selectedBrowseSourceId by remember { mutableStateOf<String?>(null) }
     val browseSourceId = selectedBrowseSourceId?.takeIf { id -> state.liveCatalog.sources.any { it.id == id } }
@@ -212,6 +213,7 @@ private fun LivePlayerScreen(
     fun showChannelList() {
         if (channelListVisible) return
         selectedBrowseSourceId = latestSourceId.value
+        channelListPointerDown = false
         channelListVisible = true
     }
 
@@ -225,6 +227,7 @@ private fun LivePlayerScreen(
     fun closeChannelList() {
         channelListVisible = false
         sourcePickerVisible = false
+        channelListPointerDown = false
         showMobileControls()
     }
 
@@ -235,26 +238,15 @@ private fun LivePlayerScreen(
         return true
     }
 
-    LaunchedEffect(infoOpen, restoreInfoFocus) {
-        if (!infoOpen && restoreInfoFocus) {
-            infoFocus.requestPlayerControlFocus()
-            restoreInfoFocus = false
-        }
-    }
-
-    fun openPlaybackInfo() {
-        channelNumberInput = ""
-        promptVisible = false
-        infoOpen = true
-    }
-
     BackHandler {
         actions.goBack()
     }
 
     BackHandler(enabled = channelListVisible) {
-        if (sourcePickerVisible) sourcePickerVisible = false
-        else closeChannelList()
+        if (sourcePickerVisible) {
+            sourcePickerVisible = false
+            channelListInteraction++
+        } else closeChannelList()
     }
 
     DisposableEffect(activity, initialRequestedOrientation, isTelevision) {
@@ -316,8 +308,14 @@ private fun LivePlayerScreen(
         }
     }
 
-    LaunchedEffect(isTelevision, mobileControlsVisible, mobileControlsInteraction, channelListVisible, infoOpen) {
-        if (isTelevision || !mobileControlsVisible || channelListVisible || infoOpen) return@LaunchedEffect
+    LaunchedEffect(channelListVisible, channelListInteraction, channelListPointerDown) {
+        if (!channelListVisible || channelListPointerDown) return@LaunchedEffect
+        delay(CHANNEL_LIST_HIDE_DELAY_MS)
+        closeChannelList()
+    }
+
+    LaunchedEffect(isTelevision, mobileControlsVisible, mobileControlsInteraction, channelListVisible) {
+        if (isTelevision || !mobileControlsVisible || channelListVisible) return@LaunchedEffect
         delay(MOBILE_CONTROLS_HIDE_DELAY_MS)
         mobileControlsVisible = false
     }
@@ -371,6 +369,8 @@ private fun LivePlayerScreen(
                 )
             }
             .onPreviewKeyEvent { event ->
+                // Preview runs before the focused row consumes navigation and confirmation events.
+                if (channelListVisible) channelListInteraction++
                 if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
                 if ((channelListVisible || (failed && !session.interrupted)) && when (keyCode) {
@@ -522,9 +522,22 @@ private fun LivePlayerScreen(
                     }
                 },
                 onClose = if (isTelevision) null else ::closeChannelList,
-                onPlaybackInfo = ::openPlaybackInfo,
-                infoFocus = infoFocus,
-                modifier = channelPanelModifier,
+                modifier = channelPanelModifier.pointerInput(Unit) {
+                    // Observe without consuming, so rows, scroll gestures and the source picker still work.
+                    try {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                channelListPointerDown = event.changes.any { it.pressed }
+                                if (event.type == PointerEventType.Scroll || event.type == PointerEventType.Move ||
+                                    event.changes.any { it.pressed || it.previousPressed }
+                                ) channelListInteraction++
+                            }
+                        }
+                    } finally {
+                        channelListPointerDown = false
+                    }
+                },
             )
         }
         if (!isTelevision && mobileControlsVisible && !channelListVisible && !failed) {
@@ -552,8 +565,6 @@ private fun LivePlayerScreen(
                     showMobileControls()
                 },
                 onRefresh = actions::refreshLive,
-                onPlaybackInfo = ::openPlaybackInfo,
-                infoFocus = infoFocus,
                 onOrientation = {
                     activity?.requestedOrientation = if (isPortrait) {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -566,12 +577,6 @@ private fun LivePlayerScreen(
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             )
-        }
-        if (infoOpen) {
-            PlaybackInfoDialog(diagnostics, decoders.mode) {
-                infoOpen = false
-                restoreInfoFocus = true
-            }
         }
         if (promptVisible && promptMessage.isNotBlank()) {
             LivePrompt(
@@ -629,8 +634,6 @@ private fun MobileLiveControls(
     onNextLine: () -> Unit,
     onRefresh: () -> Unit,
     onOrientation: () -> Unit,
-    onPlaybackInfo: () -> Unit,
-    infoFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -645,7 +648,6 @@ private fun MobileLiveControls(
                 style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!isPortrait) Text(lineLabel, Modifier.weight(1f), color = Color.White.copy(alpha = 0.6f),
                 style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ControlButton("播放信息", onPlaybackInfo, Modifier.focusRequester(infoFocus))
         }
         if (isPortrait) {
             Text(lineLabel, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
@@ -712,6 +714,7 @@ private fun Context.findActivityForLive(): Activity? = when (this) {
 }
 
 private const val MOBILE_CONTROLS_HIDE_DELAY_MS = 4_000L
+private const val CHANNEL_LIST_HIDE_DELAY_MS = 3_000L
 private const val CHANNEL_BADGE_HIDE_DELAY_MS = 2_000L
 private const val CHANNEL_NUMBER_COMMIT_DELAY_MS = 1_000L
 private const val PROMPT_HIDE_DELAY_MS = 1_500L

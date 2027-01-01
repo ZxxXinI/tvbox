@@ -30,6 +30,7 @@ internal enum class MobileSettingsPage(val label: String, val category: Settings
     Ai("大模型", SettingsCategory.Ai),
     Update("更新", SettingsCategory.About),
     About("关于", SettingsCategory.About),
+    Feedback("问题反馈", SettingsCategory.Feedback),
 }
 
 @Composable
@@ -46,7 +47,9 @@ internal fun MobileSettingsIndex(
             }
             MobileSettingsGroup("体验", listOf(MobileSettingsPage.Appearance, MobileSettingsPage.Playback), onOpen)
             MobileSettingsGroup("内容与服务", listOf(MobileSettingsPage.Video, MobileSettingsPage.Television, MobileSettingsPage.Ai), onOpen)
-            MobileSettingsGroup("系统", listOf(MobileSettingsPage.Update, MobileSettingsPage.About), onOpen)
+            MobileSettingsGroup(
+                "系统", listOf(MobileSettingsPage.Update, MobileSettingsPage.About, MobileSettingsPage.Feedback), onOpen,
+            )
         }
     }
 }

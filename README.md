@@ -4,7 +4,7 @@ TVBox 是一个面向 Android TV / 电视盒子的影视播放应用，使用 Ko
 
 > 自 v1.4.4 起，本项目所有版本的代码均由 AI Agent 全权编写。
 
-当前源码版本为 `1.5.3`（`versionCode=10503`）。已发布版本的变更见 [更新记录](CHANGELOG.md)。平台直播在 Android 设备上直连，无需部署服务端；参见[平台直播端侧直连接入说明](docs/TVBox-平台直播端侧直连接入说明.md)。
+当前源码版本为 `1.5.4`（`versionCode=10504`）。已发布版本的变更见 [更新记录](CHANGELOG.md)。平台直播在 Android 设备上直连，无需部署服务端；参见[平台直播端侧直连接入说明](docs/TVBox-平台直播端侧直连接入说明.md)。
 
 > 请确保使用的影视与直播接口具备合法授权。本项目仅提供客户端能力，不内置或托管影视内容。
 
@@ -94,7 +94,7 @@ TVBox 是一个面向 Android TV / 电视盒子的影视播放应用，使用 Ko
 通过 ADB 覆盖安装可保留本机数据。
 
 ```powershell
-adb install -r TVBox-v1.5.3.apk
+adb install -r TVBox-v1.5.4.apk
 ```
 
 ## OTA 更新机制

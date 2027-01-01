@@ -1,0 +1,4 @@
+handle /.well-known/acme-challenge/* {
+    root * /var/lib/tvbox-feedback-acme-webroot
+    file_server
+}

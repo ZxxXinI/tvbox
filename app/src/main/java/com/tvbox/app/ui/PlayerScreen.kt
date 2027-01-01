@@ -23,13 +23,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -100,14 +95,12 @@ fun PlayerScreen(
     val source = movie?.playSources?.getOrNull(state.playerSourceIndex)
     val episode = source?.episodes?.getOrNull(state.playerEpisodeIndex)
 
-
-    if (movie == null || source == null || episode == null) {
-        ErrorState(message = "播放地址不存在", onRetry = actions::goBack)
-        return
-    }
-
-    if (!state.appSettingsLoaded) {
-        LoadingState("正在读取播放设置")
+    if (movie == null || source == null || episode == null || !state.appSettingsLoaded) {
+        if (movie == null || source == null || episode == null) {
+            ErrorState(message = "播放地址不存在", onRetry = actions::goBack)
+        } else {
+            LoadingState("正在读取播放设置")
+        }
         return
     }
 
@@ -170,6 +163,7 @@ fun PlayerScreen(
         saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
     }
     val playerFocusRequester = remember { FocusRequester() }
+    val playerReturnFocus = remember { FocusRequester() }
     var controlsVisible by remember { mutableStateOf(false) }
     var controlsPanel by remember { mutableStateOf(PlayerPanel.None) }
     var controlsInteraction by remember { mutableIntStateOf(0) }
@@ -210,6 +204,7 @@ fun PlayerScreen(
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) {
             controlsPanel = PlayerPanel.None
+            scrubbing = false
             androidx.compose.runtime.withFrameNanos { }
             playerFocusRequester.requestFocus()
         }
@@ -649,18 +644,6 @@ fun PlayerScreen(
         }
         seekGesturePromptNonce++
     }
-    val seekByGesture = { deltaMs: Long, label: String ->
-        cancelLongPressSpeed()
-        cancelPendingSingleTap()
-        bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
-        val targetPosition = player.seekByOffset(deltaMs)
-        seekGesturePrompt = "$label  ${formatPlaybackPosition(targetPosition)}"
-        seekGesturePromptNonce++
-        saveCurrentProgress(
-            positionMs = targetPosition,
-            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
-        )
-    }
     val seekByRemote = { deltaMs: Long ->
         bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
         val targetPosition = player.seekByOffset(deltaMs)
@@ -942,15 +925,11 @@ fun PlayerScreen(
                                     touchGesture.lastTapX,
                                     touchGesture.lastTapY,
                                 )
-                                val isDoubleTap = event.eventTime - touchGesture.lastTapUpTimeMs <= doubleTapTimeoutMs &&
+                                val isDoubleTap = touchGesture.singleTapRunnable != null &&
+                                    event.eventTime - touchGesture.lastTapUpTimeMs in 0L..doubleTapTimeoutMs &&
                                     distanceFromLastTap <= touchSlop * touchSlop
                                 if (isDoubleTap) {
-                                    touchGesture.lastTapUpTimeMs = 0L
-                                    when {
-                                        event.x < width / 3f -> seekByGesture(-DOUBLE_TAP_SEEK_MS, "快退 10 秒")
-                                        event.x > width * 2f / 3f -> seekByGesture(DOUBLE_TAP_SEEK_MS, "快进 10 秒")
-                                        else -> togglePlaybackByGesture()
-                                    }
+                                    togglePlaybackByGesture()
                                 } else {
                                     touchGesture.lastTapUpTimeMs = event.eventTime
                                     touchGesture.lastTapX = event.x
@@ -976,17 +955,9 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
-        if (state.appSettings.showPlaybackClock && controlsPanel == PlayerPanel.None) {
-            PlaybackBeijingClock(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                    .padding(top = 14.dp, end = 20.dp),
-            )
-        }
         if (controlsVisible) {
             PlayerControls(
-                title = movie.name, sources = movie.playSources,
+                sources = movie.playSources,
                 sourceIndex = state.playerSourceIndex, episodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex),
                 positionMs = uiPosition, durationMs = uiDuration, playing = uiPlaying,
                 speed = state.playerSpeed, panel = controlsPanel, diagnostics = diagnostics,
@@ -1001,6 +972,7 @@ fun PlayerScreen(
                     skipTitle.overrideIn(state.appSettings.outroSkipOverrides),
                     actions::updateMovieOutroSkipSeconds,
                 ),
+                returnFocus = playerReturnFocus,
                 onPanel = { controlsPanel = it; controlsInteraction++ },
                 onToggle = { togglePlaybackByGesture(); controlsInteraction++ },
                 onEpisode = { index ->
@@ -1035,6 +1007,16 @@ fun PlayerScreen(
                 positionMs = { uiPosition },
                 durationMs = uiDuration,
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+        if (controlsPanel == PlayerPanel.None && (controlsVisible || state.appSettings.showPlaybackClock)) {
+            PlayerHeader(
+                title = movie.name.takeIf { controlsVisible },
+                showBack = controlsVisible,
+                showClock = state.appSettings.showPlaybackClock,
+                onBack = actions::goBack,
+                modifier = Modifier.align(Alignment.TopStart),
+                backModifier = Modifier.focusRequester(playerReturnFocus),
             )
         }
         if (resumeFailed) {
@@ -1254,7 +1236,6 @@ private class PlayerRemoteKeyState {
     }
 }
 
-private const val DOUBLE_TAP_SEEK_MS = 10_000L
 private const val REMOTE_SEEK_STEP_MS = 10_000L
 private const val REMOTE_SEEK_REPEAT_INTERVAL_MS = 150L
 private const val LONG_PRESS_PLAYBACK_SPEED = 2f

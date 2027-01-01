@@ -13,7 +13,7 @@ if ! id tvbox-tv-list >/dev/null 2>&1; then
 fi
 install -d -m 0755 /opt/tvbox-tv-playlist
 install -d -o tvbox-tv-list -g tvbox-tv-list -m 0755 /srv/tvbox-tv-playlist
-install -m 0644 sync.py /opt/tvbox-tv-playlist/sync.py
+install -m 0644 sync.py sync_hls.py hls_health.py /opt/tvbox-tv-playlist/
 install -m 0644 tvbox-tv-playlist.service tvbox-tv-playlist.timer /etc/systemd/system/
 systemd-analyze verify /etc/systemd/system/tvbox-tv-playlist.service /etc/systemd/system/tvbox-tv-playlist.timer
 systemctl daemon-reload

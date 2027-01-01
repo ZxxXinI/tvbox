@@ -30,8 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,15 +90,10 @@ internal fun PlayerSettingsSidebar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!isRoot) {
-                    SidebarButton(
-                        text = "‹",
-                        onClick = backToSettings,
-                        modifier = Modifier.width(40.dp).semantics { contentDescription = "返回播放设置" },
-                    )
-                } else {
-                    Spacer(Modifier.width(4.dp))
-                }
+                PlayerIconButton(
+                    PlayerGlyph.Back, if (isRoot) "关闭播放设置" else "返回播放设置",
+                    onClick = { onPanel(panel.parentPanel()) },
+                )
                 Text(panel.settingsTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

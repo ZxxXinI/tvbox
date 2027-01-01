@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the TVBox feedback TLS certificate
+Wants=network-online.target
+After=network-online.target caddy.service
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=180
+ExecStart=/opt/tvbox-feedback/certbot-venv/bin/certbot renew --quiet --non-interactive --cert-name 120.46.147.127 --config-dir /var/lib/tvbox-feedback-certbot/config --work-dir /var/lib/tvbox-feedback-certbot/work --logs-dir /var/lib/tvbox-feedback-certbot/logs --deploy-hook /opt/tvbox-feedback/deploy-feedback-certificate.sh

@@ -13,11 +13,11 @@ val localProperties = Properties().apply {
     }
 }
 
-fun configProperty(name: String): String {
+fun configProperty(name: String, defaultValue: String = ""): String {
     return providers.gradleProperty(name).orNull
         ?: localProperties.getProperty(name)
         ?: providers.environmentVariable(name).orNull
-        ?: ""
+        ?: defaultValue
 }
 
 fun String.toBuildConfigString(): String {
@@ -52,9 +52,13 @@ android {
         applicationId = "com.tvbox.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 10503
-        versionName = "1.5.3"
+        versionCode = 10504
+        versionName = "1.5.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField(
+            "String", "FEEDBACK_URL",
+            configProperty("TVBOX_FEEDBACK_URL", "https://120.46.147.127/feedback/").toBuildConfigString(),
+        )
     }
 
     signingConfigs {

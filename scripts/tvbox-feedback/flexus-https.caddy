@@ -1,0 +1,16 @@
+https://120.46.147.127 {
+    tls /etc/caddy/tvbox-feedback-tls/fullchain.pem /etc/caddy/tvbox-feedback-tls/privkey.pem
+    @feedback path /feedback/ /feedback/api/captcha /feedback/api/submit
+    handle @feedback {
+        reverse_proxy 127.0.0.1:8870 {
+            header_up X-TVBox-Client-IP {remote_host}
+            transport http {
+                dial_timeout 2s
+                response_header_timeout 8s
+            }
+        }
+    }
+    handle {
+        respond 404
+    }
+}

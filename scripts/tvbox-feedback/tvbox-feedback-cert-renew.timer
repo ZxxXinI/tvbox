@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the short-lived TVBox feedback certificate regularly
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:25:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

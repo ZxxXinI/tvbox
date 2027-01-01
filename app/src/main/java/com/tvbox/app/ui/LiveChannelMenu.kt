@@ -78,8 +78,6 @@ internal fun LiveChannelMenu(
     onSourceSelected: (String?) -> Unit,
     onChannelSelected: (LiveChannel) -> Unit,
     onClose: (() -> Unit)?,
-    onPlaybackInfo: () -> Unit,
-    infoFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val catalog = state.liveCatalog
@@ -93,6 +91,12 @@ internal fun LiveChannelMenu(
     val canSwitchSource = catalog.sources.size > 1
     val pickerOpen = sourcePickerVisible && canSwitchSource
     val sourceFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+    val headerFocus = when {
+        canSwitchSource -> sourceFocus
+        onClose != null -> closeFocus
+        else -> FocusRequester.Cancel
+    }
     var openedFromSourceId by remember { mutableStateOf<String?>(null) }
     var restoreSourceFocus by remember { mutableStateOf(false) }
     LaunchedEffect(pickerOpen, sourceId) {
@@ -138,18 +142,9 @@ internal fun LiveChannelMenu(
                             .focusProperties { up = FocusRequester.Cancel },
                     )
                 }
-                onClose?.let { ControlButton("关闭", it) }
-            }
-            if (!pickerOpen) {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                ) {
-                    ControlButton(
-                        "播放信息", onPlaybackInfo,
-                        Modifier.focusRequester(infoFocus)
-                            .focusProperties { up = if (canSwitchSource) sourceFocus else FocusRequester.Cancel },
-                    )
+                onClose?.let {
+                    ControlButton("关闭", it, Modifier.focusRequester(closeFocus)
+                        .focusProperties { up = FocusRequester.Cancel })
                 }
             }
             HorizontalDivider(color = channelMenuLine)
@@ -159,7 +154,7 @@ internal fun LiveChannelMenu(
                         channels = channels,
                         playing = playingInScope,
                         pickerOpen = pickerOpen,
-                        sourceFocus = infoFocus,
+                        headerFocus = headerFocus,
                         onChannelSelected = onChannelSelected,
                     )
                 }
@@ -194,7 +189,7 @@ private fun LiveGroupedChannels(
     channels: List<LiveChannel>,
     playing: LiveChannel?,
     pickerOpen: Boolean,
-    sourceFocus: FocusRequester,
+    headerFocus: FocusRequester,
     onChannelSelected: (LiveChannel) -> Unit,
 ) {
     val groups: List<String?> = remember(channels) {
@@ -245,7 +240,7 @@ private fun LiveGroupedChannels(
                             onClick = { selectedGroup = name },
                             onFocused = { selectedGroup = name },
                             modifier = (if (index == groupIndex) Modifier.focusRequester(groupFocus) else Modifier)
-                                .liveMenuBoundary(index, groups.lastIndex, sourceFocus),
+                                .liveMenuBoundary(index, groups.lastIndex, headerFocus),
                         )
                     }
                 }
@@ -276,7 +271,7 @@ private fun LiveGroupedChannels(
                             onClick = { onChannelSelected(channel) },
                             onFocused = { lastFocusedChannel = channel.menuKey() },
                             modifier = (if (index == channelIndex) Modifier.focusRequester(channelFocus) else Modifier)
-                                .liveMenuBoundary(index, visible.lastIndex, sourceFocus),
+                                .liveMenuBoundary(index, visible.lastIndex, headerFocus),
                         )
                     }
                 }
@@ -358,9 +353,9 @@ private fun Modifier.liveChannelColumnKeys(onLeft: (() -> Unit)? = null, onRight
         true
     }
 
-private fun Modifier.liveMenuBoundary(index: Int, lastIndex: Int, sourceFocus: FocusRequester): Modifier =
+private fun Modifier.liveMenuBoundary(index: Int, lastIndex: Int, headerFocus: FocusRequester): Modifier =
     focusProperties {
-        if (index == 0) up = sourceFocus
+        if (index == 0) up = headerFocus
         if (index == lastIndex) down = FocusRequester.Cancel
     }
 

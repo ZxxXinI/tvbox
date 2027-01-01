@@ -1,0 +1,23 @@
+[Unit]
+Description=TVBox feedback (%i)
+After=network.target
+
+[Service]
+Type=simple
+User=tvbox-feedback
+Group=tvbox-feedback
+WorkingDirectory=/opt/tvbox-feedback
+StateDirectory=tvbox-feedback
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/tvbox-feedback/feedback_service.py %i --db /var/lib/tvbox-feedback/feedback.sqlite --trust-local-proxy
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

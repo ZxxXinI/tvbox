@@ -46,6 +46,7 @@ internal enum class SettingsCategory(val label: String, val iconPath: String) {
     Television("电视源", "M3 8h18v12H3ZM7 3l5 5 5-5M17 12v1m0 3v1"),
     Ai("大模型", "M11 2l2.4 6.6L20 11l-6.6 2.4L11 20l-2.4-6.6L2 11l6.6-2.4ZM20 16v6m-3-3h6"),
     About("更新与关于", "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v6m0-10v.1"),
+    Feedback("问题反馈", "M4 4h16v12H9l-5 4V4Zm4 5h8m-8 3h5"),
 }
 
 internal class SettingsWorkspaceFocus {
@@ -146,7 +147,9 @@ internal fun SettingsWorkspace(
                         Column(
                             Modifier.fillMaxSize()
                                 .onPreviewKeyEvent { event ->
-                                    if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                                    if (category == SettingsCategory.Feedback || event.key != Key.DirectionLeft) {
+                                        return@onPreviewKeyEvent false
+                                    }
                                     if (event.type == KeyEventType.KeyDown) focus.category(category).requestFocus()
                                     true
                                 }
