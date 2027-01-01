@@ -1,5 +1,11 @@
 ﻿# Release - 2026-06-25
 
+## 2027-01-01 18:28 - TVBox v1.5.4 双平台正式发行
+
+- [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.5.4) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.5.4)。同一标签源码 `f4e1670`，采用已确认的更新简介。Gitee 通过 Edge `ZAI` 持久会话上传。
+- 两端匿名下载完整校验：APK 6150996 字节，SHA-256 `af0827dc4b7c8551c53cc70088758ee77d15c8eee8d8baa47830aceff6fa6dbf`；清单 1249 字节，SHA-256 `91a9a38407c75cd3bc45dcfb9ea9f7110d51a8c6b3791b8603639cac77bde45c`。两个公开版本的同名附件字节一致。
+- 向两边主分支同步已校验清单启用 1.5.4 非强制 OTA，安装包地址使用 Gitee；不修改其他历史版本。[OTA 记录](ota-update.md)
+
 ## 2027-01-01 18:21 - TVBox v1.5.4 正式包准备
 
 - `app/build.gradle.kts`、`README.md` 升至 1.5.4（10504），`CHANGELOG.md` 使用已确认的发布简介。正式构建已包含 Flexus HTTPS 反馈地址。
