@@ -60,6 +60,8 @@ internal fun PlayerControls(
     onCycleSpeed: () -> Unit,
     onVideoScale: (VideoScaleMode) -> Unit,
     onSeek: (Long) -> Unit,
+    onRemoteSeekKey: (KeyEvent) -> Unit,
+    onCancelRemoteSeek: () -> Unit,
     onInteraction: () -> Unit,
     onScrubbing: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -72,7 +74,6 @@ internal fun PlayerControls(
     val settingsButtonFocus = remember { FocusRequester() }
     var settingsOpened by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Float?>(null) }
-    var lastSeekTime by remember { mutableStateOf(Long.MIN_VALUE) }
     LaunchedEffect(panel) {
         if (panel == PlayerPanel.None) {
             (if (settingsOpened) settingsButtonFocus else playFocus).requestPlayerControlFocus()
@@ -100,7 +101,7 @@ internal fun PlayerControls(
                 }
                     Slider(
                         value = preview ?: positionMs.toFloat().coerceIn(0f, durationMs.coerceAtLeast(1).toFloat()),
-                        onValueChange = { preview = it; onScrubbing(true); onInteraction() },
+                        onValueChange = { onCancelRemoteSeek(); preview = it; onScrubbing(true); onInteraction() },
                         onValueChangeFinished = {
                             preview?.let { onSeek(it.toLong()) }; preview = null; onScrubbing(false)
                         },
@@ -124,32 +125,15 @@ internal fun PlayerControls(
                             .focusRequester(progressFocus)
                             .focusProperties { up = returnFocus; down = playFocus }
                             .onFocusChanged {
+                                if (progressFocused && !it.isFocused) onCancelRemoteSeek()
                                 progressFocused = it.isFocused
-                                if (!it.isFocused && preview != null && lastSeekTime != Long.MIN_VALUE) {
-                                    preview = null
-                                    lastSeekTime = Long.MIN_VALUE
-                                    onScrubbing(false)
-                                }
                             }
                             .testTag("player_progress").onPreviewKeyEvent { event ->
-                            val delta = when (event.nativeKeyEvent.keyCode) {
-                                NativeKeyEvent.KEYCODE_DPAD_LEFT -> -10_000L
-                                NativeKeyEvent.KEYCODE_DPAD_RIGHT -> 10_000L
-                                else -> return@onPreviewKeyEvent false
-                            }
-                            if (durationMs <= 0) return@onPreviewKeyEvent false
+                            val key = event.nativeKeyEvent.keyCode
+                            if (durationMs <= 0 || (key != NativeKeyEvent.KEYCODE_DPAD_LEFT &&
+                                key != NativeKeyEvent.KEYCODE_DPAD_RIGHT)) return@onPreviewKeyEvent false
                             onInteraction()
-                            if (event.type == KeyEventType.KeyDown) {
-                                if (event.nativeKeyEvent.repeatCount == 0 || lastSeekTime == Long.MIN_VALUE ||
-                                    event.nativeKeyEvent.eventTime - lastSeekTime >= 150) {
-                                    preview = ((preview?.toLong() ?: positionMs) + delta).coerceIn(0, durationMs.coerceAtLeast(0)).toFloat()
-                                    lastSeekTime = event.nativeKeyEvent.eventTime
-                                }
-                                onScrubbing(true)
-                            } else if (event.type == KeyEventType.KeyUp) {
-                                preview?.let { onSeek(it.toLong()) }; preview = null; onScrubbing(false)
-                                lastSeekTime = Long.MIN_VALUE
-                            }
+                            onRemoteSeekKey(event)
                             true
                         },
                     )

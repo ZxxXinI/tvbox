@@ -306,6 +306,9 @@ background:#1e1e1e;color:inherit}input,textarea,select{width:100%}textarea{min-h
 button{cursor:pointer}a{color:#57e68b}strong{color:#57e68b}.primary{background:#1ed760;color:#101410;border:0;font-weight:700}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:110px}.row img{width:124px;border-radius:5px}
 .muted{color:#bfbfbf}.notice{color:#ffd492}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.playback-notice{background:#28251b;border:1px solid #78643b;border-radius:12px;padding:14px;color:#f3e7d5}
+.playback-notice h2{margin:0 0 8px;font-size:1.12rem;color:#ffda98}.playback-notice p{margin:8px 0 0}
+.shortcuts{margin-top:18px;padding:12px;border:1px solid #404440;border-radius:8px}.shortcuts summary{cursor:pointer}
 .admin{max-width:1120px}.split{display:grid;grid-template-columns:minmax(220px,1fr) minmax(270px,1.5fr);gap:18px}
 aside,article{background:#1b1b1b;border-radius:10px;padding:16px;min-width:0}ul{padding-left:18px}li{margin:8px 0;overflow-wrap:anywhere}
 .filters{display:grid;grid-template-columns:repeat(3,1fr) auto;gap:8px;margin-bottom:16px;align-items:end}
@@ -343,6 +346,11 @@ def form(data, token, png, message=""):
     notice = f"<p class='notice' role='alert'>{escape(message)}</p>" if message else ""
     challenge = f"<img src='data:image/png;base64,{png}' alt='图形验证码'>" if png else ""
     return page("问题反馈", f"""
+        <section class='playback-notice' aria-labelledby='playback-heading'>
+        <h2 id='playback-heading'>播放异常？请先换条线路</h2>
+        <p>影视播放：应用内的默认影视线路由项目从网络收集整理，线路的可用性可能会变化。遇到卡顿、一直转圈或无法播放时，请先换一条线路试试。如果多条线路都无法播放，建议检查设备的网络连接、DNS 和网关设置。</p>
+        <p>电视直播：默认频道使用从网络收集的公开免费线路。单条线路失效或播放不稳定时，请先换线。</p>
+        </section>
         {notice}<form action='/feedback/' method='post'>
         <input type='hidden' name='version' value='{escape(version)}'>
         <input type='hidden' name='mode' value='{escape(mode)}'>
@@ -361,7 +369,14 @@ def form(data, token, png, message=""):
         <button name='action' value='refresh' formnovalidate>换一张</button></div>
         <p class='muted'>{'随反馈发送：' + escape(server_meta) if server_meta else '不自动上传设备信息。'}</p>
         <button class='primary' style='width:100%' name='action' value='send'
-        {'' if png else 'disabled'}>发送反馈</button></form>""")
+        {'' if png else 'disabled'}>发送反馈</button></form>
+        <details class='shortcuts'><summary>遥控器快捷键</summary><ul>
+        <li>首页：1 历史、2 搜索、3 AI 推荐、4 电视、5 直播、6 设置。</li>
+        <li>搜索：菜单键打开扫码输入。</li>
+        <li>影视播放：确认键展开操作栏；画面或进度条上的左右键每次快退／快进 10 秒，长按连续移动；1／3 切集，菜单键切换倍速。</li>
+        <li>电视直播：确认键打开频道栏；收起时左右键换台、上下键切线路；数字键输入频道号。</li>
+        <li>平台直播：支持弹幕时，菜单键打开弹幕设置。</li>
+        </ul></details>""")
 
 
 def client_ip(env, trust_proxy):

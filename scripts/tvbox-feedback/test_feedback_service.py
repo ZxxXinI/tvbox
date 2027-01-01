@@ -117,6 +117,16 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertRegex(html, r"FB-[0-9A-F]{16}")
 
+    def test_public_web_shows_playback_notice_without_opening_shortcuts(self):
+        status, _, html = self.request(self.public, "/feedback/")
+        self.assertEqual(status, 200)
+        self.assertLess(html.index("播放异常？请先换条线路"), html.index("<form"))
+        self.assertIn("默认影视线路由项目从网络收集整理", html)
+        self.assertIn("DNS 和网关设置", html)
+        self.assertIn("默认频道使用从网络收集的公开免费线路", html)
+        self.assertIn("<details class='shortcuts'><summary>遥控器快捷键</summary>", html)
+        self.assertNotIn("<details", html[:html.index("<form")])
+
     def test_private_admin_filters_escaped_content_and_fix_version(self):
         ticket = self.new_feedback(body="<script>alert(1)</script>")
         self.assertEqual(self.request(self.public, f"/?id={ticket}")[0], 404)

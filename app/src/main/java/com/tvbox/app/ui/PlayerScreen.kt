@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,11 +43,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -139,6 +143,10 @@ fun PlayerScreen(
         }
     }
     val session = rememberPlaybackSession()
+    var remoteSeekPreview by remember { mutableStateOf<RemoteSeekPreview?>(null) }
+    val seekScope = rememberCoroutineScope()
+    val remoteSeek = remember(seekScope) { RemoteSeekRepeater(seekScope) { remoteSeekPreview = it } }
+    val windowInfo = LocalWindowInfo.current
     var loadedState by remember { mutableStateOf(state) }
     val resumeAnchor = remember { PlaybackResumeAnchor() }
     var readyHistoryMediaId by remember { mutableStateOf<String?>(null) }
@@ -160,6 +168,7 @@ fun PlayerScreen(
         actions.savePlaybackProgress(position, readyHistoryDurationMs, snapshot)
     }
     BindPlaybackSession(session, player) {
+        remoteSeek.cancel()
         saveCurrentProgress(player.currentPosition, player.duration.takeIf { it > 0 } ?: 0)
     }
     val playerFocusRequester = remember { FocusRequester() }
@@ -191,8 +200,9 @@ fun PlayerScreen(
             delay(250)
         }
     }
-    LaunchedEffect(controlsVisible, controlsPanel, controlsInteraction, uiPlaying, scrubbing) {
-        if (controlsVisible && controlsPanel == PlayerPanel.None && uiPlaying && !scrubbing) {
+    val remoteSeeking = remoteSeekPreview != null
+    LaunchedEffect(controlsVisible, controlsPanel, controlsInteraction, uiPlaying, scrubbing, remoteSeeking) {
+        if (controlsVisible && controlsPanel == PlayerPanel.None && uiPlaying && !scrubbing && !remoteSeeking) {
             delay(5_000)
             controlsVisible = false
             playerFocusRequester.requestFocus()
@@ -209,7 +219,9 @@ fun PlayerScreen(
             playerFocusRequester.requestFocus()
         }
     }
-    val remoteKeyState = remember { PlayerRemoteKeyState() }
+    LaunchedEffect(state.currentPlaybackKey(), controlsVisible, controlsPanel, windowInfo.isWindowFocused) {
+        remoteSeek.cancel()
+    }
     var videoDisplayMode by remember { mutableStateOf(VideoDisplayMode.Unknown) }
     var playbackIssue by remember { mutableStateOf<PlaybackIssueNotice?>(null) }
     var seekGesturePrompt by remember { mutableStateOf<String?>(null) }
@@ -245,7 +257,8 @@ fun PlayerScreen(
                 seekGesturePromptNonce++
                 continue
             }
-            if (!player.isPlaying || scrubbing || controlsPanel != PlayerPanel.None || player.isCurrentMediaItemLive) continue
+            if (!player.isPlaying || scrubbing || remoteSeekPreview != null ||
+                controlsPanel != PlayerPanel.None || player.isCurrentMediaItemLive) continue
             val current = actions.state.value
             val nextIndex = player.currentMediaItemIndex + 1
             val action = outroPolicy.action(
@@ -271,7 +284,7 @@ fun PlayerScreen(
         var probe: Job? = null
         while (true) {
             delay(125)
-            if (!session.canPlay || !isCurrentPlayback() || !player.isPlaying || scrubbing ||
+            if (!session.canPlay || !isCurrentPlayback() || !player.isPlaying || scrubbing || remoteSeekPreview != null ||
                 !player.isCurrentMediaItemSeekable
             ) continue
             val detector = playbackSources.getOrNull(player.currentMediaItemIndex)?.detector ?: continue
@@ -644,29 +657,35 @@ fun PlayerScreen(
         }
         seekGesturePromptNonce++
     }
-    val seekByRemote = { deltaMs: Long ->
-        bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
-        val targetPosition = player.seekByOffset(deltaMs)
-        val action = if (deltaMs < 0L) "快退 10 秒" else "快进 10 秒"
-        val durationMs = player.duration.takeIf { it > 0L }
-        seekGesturePrompt = if (durationMs == null) {
-            "$action  ${formatPlaybackPosition(targetPosition)}"
-        } else {
-            "$action  ${formatPlaybackPosition(targetPosition)} / ${formatPlaybackPosition(durationMs)}"
+    fun handleRemoteSeek(event: KeyEvent) {
+        val key = event.nativeKeyEvent
+        val direction = if (key.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT ||
+            key.keyCode == AndroidKeyEvent.KEYCODE_MEDIA_REWIND
+        ) RemoteSeekDirection.Backward else RemoteSeekDirection.Forward
+        val durationMs = player.duration
+        val canSeek = !resumeFailed && windowInfo.isWindowFocused && isCurrentPlayback() &&
+            player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && durationMs > 0L
+        when (event.type) {
+            KeyEventType.KeyDown -> if (canSeek) {
+                remoteSeek.press(key.keyCode, direction, key.repeatCount != 0, player.currentPosition, durationMs)
+            }
+            KeyEventType.KeyUp -> remoteSeek.release(key.keyCode, key.isCanceled || !canSeek)?.let { target ->
+                val position = target.positionMs.coerceIn(0L, durationMs)
+                bufferMonitor.onSeekStarted(SystemClock.elapsedRealtime())
+                player.seekTo(position)
+                resumeAnchor.update(position)
+                uiPosition = position
+                saveCurrentProgress(position, durationMs)
+                if (!controlsVisible) {
+                    seekGesturePrompt = target.prompt(durationMs)
+                    seekGesturePromptNonce++
+                }
+            }
+            else -> Unit
         }
-        seekGesturePromptNonce++
-        remoteKeyState.seekChanged = true
-    }
-    val finishRemoteSeek = {
-        if (remoteKeyState.seekChanged) {
-            saveCurrentProgress(
-                positionMs = player.currentPosition.coerceAtLeast(0L),
-                durationMs = player.duration.takeIf { it > 0L } ?: 0L,
-            )
-        }
-        remoteKeyState.resetSeek()
     }
     val changeEpisodeByRemote = { offset: Int ->
+        remoteSeek.cancel()
         val currentIndex = player.currentMediaItemIndex
         val targetIndex = currentIndex + offset
         if (targetIndex in source.episodes.indices) {
@@ -703,6 +722,7 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerFocusRequester)
+            .onFocusChanged { if (!it.hasFocus) remoteSeek.cancel() }
             .onPreviewKeyEvent { event ->
                 val nativeEvent = event.nativeKeyEvent
                 if (controlsVisible) controlsInteraction++
@@ -722,28 +742,10 @@ fun PlayerScreen(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT,
                     AndroidKeyEvent.KEYCODE_MEDIA_REWIND,
-                    -> {
-                        when (event.type) {
-                            KeyEventType.KeyDown -> {
-                                if (remoteKeyState.shouldHandleSeek(nativeEvent.eventTime, nativeEvent.repeatCount)) {
-                                    seekByRemote(-REMOTE_SEEK_STEP_MS)
-                                }
-                            }
-                            KeyEventType.KeyUp -> finishRemoteSeek()
-                        }
-                        true
-                    }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
                     -> {
-                        when (event.type) {
-                            KeyEventType.KeyDown -> {
-                                if (remoteKeyState.shouldHandleSeek(nativeEvent.eventTime, nativeEvent.repeatCount)) {
-                                    seekByRemote(REMOTE_SEEK_STEP_MS)
-                                }
-                            }
-                            KeyEventType.KeyUp -> finishRemoteSeek()
-                        }
+                        handleRemoteSeek(event)
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
@@ -814,6 +816,7 @@ fun PlayerScreen(
                     val gestureTouchListener = View.OnTouchListener { _, event ->
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                remoteSeek.cancel()
                                 touchGesture.downX = event.x
                                 touchGesture.downY = event.y
                                 touchGesture.downPositionMs = player.currentPosition.coerceAtLeast(0L)
@@ -959,7 +962,7 @@ fun PlayerScreen(
             PlayerControls(
                 sources = movie.playSources,
                 sourceIndex = state.playerSourceIndex, episodeIndex = player.currentMediaItemIndex.coerceIn(0, source.episodes.lastIndex),
-                positionMs = uiPosition, durationMs = uiDuration, playing = uiPlaying,
+                positionMs = remoteSeekPreview?.positionMs ?: uiPosition, durationMs = uiDuration, playing = uiPlaying,
                 speed = state.playerSpeed, panel = controlsPanel, diagnostics = diagnostics,
                 videoScaleMode = state.appSettings.videoScaleMode,
                 introSkip = SkipDurationSetting(
@@ -996,6 +999,8 @@ fun PlayerScreen(
                     player.seekTo(position)
                     saveCurrentProgress(position, uiDuration)
                 },
+                onRemoteSeekKey = ::handleRemoteSeek,
+                onCancelRemoteSeek = remoteSeek::cancel,
                 onInteraction = { controlsInteraction++ },
                 onScrubbing = { scrubbing = it },
             )
@@ -1004,7 +1009,7 @@ fun PlayerScreen(
             uiDuration > 0L && progressMediaId == state.currentPlaybackKey()
         ) {
             PlaybackProgressLine(
-                positionMs = { uiPosition },
+                positionMs = { remoteSeekPreview?.positionMs ?: uiPosition },
                 durationMs = uiDuration,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -1044,9 +1049,11 @@ fun PlayerScreen(
                     .padding(start = 24.dp, end = 24.dp, bottom = 112.dp),
             )
         }
-        if (seekGesturePrompt != null) {
+        val visibleSeekPrompt = remoteSeekPreview?.takeUnless { controlsVisible }
+            ?.prompt(uiDuration) ?: seekGesturePrompt
+        if (visibleSeekPrompt != null) {
             GesturePrompt(
-                text = seekGesturePrompt.orEmpty(),
+                text = visibleSeekPrompt,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 164.dp),
@@ -1112,13 +1119,10 @@ private fun formatPlaybackPosition(positionMs: Long): String {
     }
 }
 
-private fun ExoPlayer.seekByOffset(deltaMs: Long): Long {
-    val durationMs = duration.takeIf { it > 0L }
-    val targetPosition = (currentPosition + deltaMs)
-        .coerceAtLeast(0L)
-        .let { position -> durationMs?.let { position.coerceAtMost(it) } ?: position }
-    seekTo(targetPosition)
-    return targetPosition
+private fun RemoteSeekPreview.prompt(durationMs: Long): String {
+    val action = if (direction == RemoteSeekDirection.Backward) "快退 10 秒" else "快进 10 秒"
+    val target = formatPlaybackPosition(positionMs)
+    return if (durationMs > 0) "$action  $target / ${formatPlaybackPosition(durationMs)}" else "$action  $target"
 }
 
 private fun calculateDragSeekPosition(
@@ -1214,30 +1218,6 @@ private class PlayerTouchGestureState {
     var lastTapY: Float = 0f
 }
 
-private class PlayerRemoteKeyState {
-    var lastSeekEventTimeMs: Long = Long.MIN_VALUE
-    var seekChanged: Boolean = false
-
-    fun shouldHandleSeek(eventTimeMs: Long, repeatCount: Int): Boolean {
-        if (
-            repeatCount == 0 ||
-            lastSeekEventTimeMs == Long.MIN_VALUE ||
-            eventTimeMs - lastSeekEventTimeMs >= REMOTE_SEEK_REPEAT_INTERVAL_MS
-        ) {
-            lastSeekEventTimeMs = eventTimeMs
-            return true
-        }
-        return false
-    }
-
-    fun resetSeek() {
-        lastSeekEventTimeMs = Long.MIN_VALUE
-        seekChanged = false
-    }
-}
-
-private const val REMOTE_SEEK_STEP_MS = 10_000L
-private const val REMOTE_SEEK_REPEAT_INTERVAL_MS = 150L
 private const val LONG_PRESS_PLAYBACK_SPEED = 2f
 private const val MIN_SCREEN_BRIGHTNESS = 0.01f
 private const val DEFAULT_SCREEN_BRIGHTNESS = 0.5f

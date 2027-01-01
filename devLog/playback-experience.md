@@ -1,5 +1,12 @@
 ﻿# 播放体验、返回定位与继续观看
 
+## 2027-01-01 20:21 - 点播左右键固定 10 秒连续快进／快退
+
+- `RemoteSeekRepeater.kt`、`PlayerScreen.kt`、`PlayerControls.kt`：点播画面和进度条共用固定 10 秒步长。按下先移动一步，长按由应用定时更新目标；忽略系统重复事件，松手只提交一次定位，避免反复触发缓冲。失焦、切出播放或取消按键时停止，进度限制在有效时长内。保持控制栏普通左右导航和电视直播按键不变。
+- `RemoteSeekRepeaterTest.kt`：覆盖短按、没有系统重复事件时的持续移动、松手、方向变更、边界及取消，不依赖真实播放媒体。
+- 验证：324 项 Android 单测、11 项反馈服务端测试及 Release 关键 Lint 通过；签名证书与正式版一致，APK 通过 16 KB 对齐校验。签名测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.4-fixed-seek-feedback-test-release.apk`，6150996 字节，SHA-256 `8049218fb5074ad8bf2ec25a2b40c5273919cbe387bfd9b9d2e4137d0dd08f23`。未安装、未做真机遥控器测试、未发布。
+- [返回主日志](README.md)
+
 ## 2027-01-01 14:51 - 点播返回图标及双击手势调整
 
 - `PlayerControls.kt`：返回箭头复用底部图标的尺寸、透明背景、圆角和绿色焦点描边。
