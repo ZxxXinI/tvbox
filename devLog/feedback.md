@@ -1,5 +1,25 @@
 ﻿# 问题反馈
 
+## 2027-01-02 21:40 - 调整为前台 30 秒及两段使用说明
+
+- `FeedbackGuideCountdown.kt`、`FeedbackGuideCountdownTest.kt`：反馈说明最少在前台累计 30 秒；测试覆盖 10 秒仍锁定、30 秒边界、后台不计入及同次返回保持解锁。
+- `FeedbackUsageGuide.kt`：按用户提供文案更新播放异常与 Android 版本说明，移除「查看旧版项目」按钮、外部跳转及其焦点；旧版项目名仅以文字提醒，遥控器仍可到达已解锁的继续反馈按钮。网页和服务器未改。
+- 验证：327 项 Android 单测、Release 关键 Lint、正式签名、16 KB 对齐、APK 内最终文案及旧版按钮移除均通过校验。签名测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.4-feedback-guide-30s-test-release.apk`，6167380 字节，SHA-256 `d606f998c743c049cdf0fae69c8595c18061bd17838c1f27f59959362f2e33d1`。未安装、未提交、未发布。
+
+## 2027-01-02 21:14 - 「继续反馈」跳错分类与 TVBox 影视配置提示
+
+- `FeedbackSettings.kt`：收到电视端点「继续反馈」误跳「设备与外观」的反馈。说明页／表单互换及提交成功替换表单时，先将遥控器焦点交还常驻的「问题反馈」分类，再由新内容接管，避免移除聚焦控件后默认聚焦首分类。手机触屏流程和计时规则不变。
+- `FeedbackUsageGuide.kt`：明确常见 TVBox 影视配置（站点、爬虫和多仓订阅）暂不支持；兼容的 FongMi JSON 只读取电视直播部分。未改源解析及服务器。
+- 验证：327 项 Android 单测、Release 关键 Lint、正式证书、16 KB 对齐及 APK 文案通过校验。签名测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.4-feedback-guide-focus-test-release.apk`，6167380 字节，SHA-256 `f0b6c1900ea23b30c0d72332c9e48cc97a801c56d6e131cd2e419e791a7df862`。未安装或实测遥控器，未提交、未发布。
+
+## 2027-01-02 21:06 - 问题反馈先读使用说明
+
+- `FeedbackUsageGuide.kt`、`FeedbackGuideCountdown.kt`：把播放排查、遥控器和常用开关等移到同一说明页，补充影视 JSON API 与电视订阅的格式边界、设备兼容、旧版项目及反馈信息清单。只累计说明在前台且窗口有焦点的时间；满十秒只解锁，不自动进入表单。使用说明只在 App 的问题反馈内显示，未新增面向用户的仓库文档。
+- `FeedbackSettings.kt`：表单保留扫码、直填、必选类型和验证码；验证码不会在说明页预加载。描述字段显示反馈信息提示；回看说明时保留本次解锁和草稿，退出分类后再进入重新计时。网页及线上服务未改。
+- `SettingsWorkspace.kt`、`SettingsScreen.kt`、`MobileSettings.kt`：仅在问题反馈提供有高度限制的阅读区，倒计时按钮固定在阅读区下方；电视用遥控器上下滚动，手机触摸滚动。其他设置页沿用原布局。
+- `FeedbackGuideCountdownTest.kt`：覆盖十秒边界、后台不计入、前台累计、同次回看及重新进入。
+- 验证：327 项 Android 单测（新增 3 项）、Release 关键 Lint、正式签名、16 KB 对齐及 APK 内的最终说明文案通过校验。签名测试包 `app/build/outputs/tvbox-test-apks/TVBox-v1.5.4-feedback-usage-guide-test-release.apk`，6167380 字节，SHA-256 `e1b9c3059342bc736efff2633268616b5b5869a2a18fc5f78959f49fb01904a9`。未安装、未做设备操作验证，未提交、未发布。
+
 ## 2027-01-01 20:21 - 播放说明前置与待处理反馈整理范围
 
 - `FeedbackSettings.kt`、`feedback_service.py`：App 扫码／直填和扫码网页中，将播放排查说明放到填写入口或表单之前，默认可见；影视默认线路注明由项目从网络收集整理，单条异常先换线，多条失败检查网络、DNS 和网关；电视默认线路单独说明。遥控快捷键仍可折叠查看，提交流程和限频未改。

@@ -1,5 +1,11 @@
 ﻿# Release - 2026-06-25
 
+## 2027-01-02 22:04 - TVBox v1.5.5 正式包准备
+
+- `app/build.gradle.kts`、`README.md` 更新版本至 1.5.5（10505），`CHANGELOG.md` 保存用户确认的发布简介。README 区分 v1.4.4 至 v1.5.4 的编写说明与本版合作声明。
+- 327 项 Android 单测、11 项反馈服务测试、8 项电视清单测试、Release 关键 Lint、正式证书、API 28、四种 ABI 与 16 KB 对齐通过。未安装设备。
+- `TVBox-v1.5.5.apk`：6167380 字节，SHA-256 `e0d86a520c433ca3f5c519eea6a5719f9b8f775679f3839823e00f503c59ef5a`；候选 `update.json`：908 字节，SHA-256 `7fd8a44b224a021d17a01b04f76c2c74c8e16a583744acfa61c059f827187660`。发布附件通过匿名完整下载校验之前，不激活 OTA。
+
 ## 2027-01-01 18:28 - TVBox v1.5.4 双平台正式发行
 
 - [GitHub 发行版](https://github.com/ZxxXinI/tvbox/releases/tag/v1.5.4) · [Gitee 发行版](https://gitee.com/zhen-xin/tv-box/releases/tag/v1.5.4)。同一标签源码 `f4e1670`，采用已确认的更新简介。Gitee 通过 Edge `ZAI` 持久会话上传。

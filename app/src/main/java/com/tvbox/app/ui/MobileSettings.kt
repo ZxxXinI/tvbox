@@ -87,12 +87,19 @@ private fun MobileSettingsEntry(title: String, icon: String, value: String, onCl
 }
 
 @Composable
-internal fun MobileSettingsDetail(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun MobileSettingsDetail(
+    title: String,
+    onBack: () -> Unit,
+    scrollContent: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         MobilePageHeading(title) { TextButton(onClick = onBack) { Text("返回") } }
         key(title) {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 20.dp)) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(TvColors.Surface)
+            val scroll = if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            val fillPanel = if (scrollContent) Modifier else Modifier.fillMaxSize()
+            Column(Modifier.weight(1f).fillMaxWidth().then(scroll).padding(top = 8.dp, bottom = 20.dp)) {
+                Column(fillPanel.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(TvColors.Surface)
                     .padding(horizontal = 4.dp, vertical = 6.dp)) {
                     CompositionLocalProvider(LocalSettingsPanelCompact provides false) { content() }
                 }

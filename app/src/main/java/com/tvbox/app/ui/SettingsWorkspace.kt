@@ -144,16 +144,18 @@ internal fun SettingsWorkspace(
                 }
                 SettingsPanel(Modifier.weight(1f).fillMaxHeight()) {
                     key(category, advancedPlayback) {
+                        val feedback = category == SettingsCategory.Feedback
+                        val scrollModifier = if (feedback) Modifier else Modifier.verticalScroll(rememberScrollState())
                         Column(
                             Modifier.fillMaxSize()
                                 .onPreviewKeyEvent { event ->
-                                    if (category == SettingsCategory.Feedback || event.key != Key.DirectionLeft) {
+                                    if (feedback || event.key != Key.DirectionLeft) {
                                         return@onPreviewKeyEvent false
                                     }
                                     if (event.type == KeyEventType.KeyDown) focus.category(category).requestFocus()
                                     true
                                 }
-                                .verticalScroll(rememberScrollState())
+                                .then(scrollModifier)
                                 .padding(if (compact) 6.dp else 16.dp),
                         ) {
                             Text(
@@ -162,7 +164,8 @@ internal fun SettingsWorkspace(
                                 style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                             )
                             CompositionLocalProvider(LocalSettingsPanelCompact provides compact) {
-                                content()
+                                if (feedback) Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+                                else content()
                             }
                         }
                     }

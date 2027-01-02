@@ -2,12 +2,15 @@
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,10 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -41,6 +41,11 @@ internal fun FeedbackSettings(
     categoryFocus: FocusRequester,
     onDone: () -> Unit,
 ) {
+    val countdown = remember { FeedbackGuideCountdown() }
+    var showingForm by remember { mutableStateOf(false) }
+    val readerFocus = remember { FocusRequester() }
+    var returnToReader by remember { mutableStateOf(false) }
+    val formScroll = rememberScrollState()
     val repository = remember { FeedbackRepository() }
     val metadata = remember(mode) { FeedbackMetadata(BuildConfig.VERSION_NAME, mode.storageKey) }
     var direct by remember { mutableStateOf(mobile) }
@@ -63,10 +68,14 @@ internal fun FeedbackSettings(
     val typeView = remember { BringIntoViewRequester() }
     val doneFocus = remember { FocusRequester() }
     val url = remember(metadata) { repository.formUrl(metadata) }
-    var shortcutsExpanded by remember { mutableStateOf(false) }
+    fun keepFeedbackCategoryFocused() {
+        // The focused controls are about to be removed. Park focus on the surviving
+        // Feedback tab before Compose can select the first settings category.
+        if (!mobile) categoryFocus.requestFocus()
+    }
 
-    LaunchedEffect(direct, challengeRequest, url) {
-        if (!direct || url == null || captcha != null) return@LaunchedEffect
+    LaunchedEffect(showingForm, direct, challengeRequest, url) {
+        if (!showingForm || !direct || url == null || captcha != null) return@LaunchedEffect
         loading = true
         captchaError = null
         try {
@@ -80,6 +89,26 @@ internal fun FeedbackSettings(
     LaunchedEffect(ticket) {
         if (ticket != null && !mobile) doneFocus.requestPlayerControlFocus()
     }
+    LaunchedEffect(showingForm) {
+        if (!mobile) {
+            if (showingForm) qrFocus.requestPlayerControlFocus()
+            else if (returnToReader) readerFocus.requestPlayerControlFocus()
+        }
+    }
+    val showGuide = {
+        keepFeedbackCategoryFocused()
+        picking = false
+        returnToReader = true
+        showingForm = false
+    }
+    BackHandler(enabled = showingForm && ticket == null && !sending && !picking, onBack = showGuide)
+    if (!showingForm) {
+        FeedbackUsageGuide(countdown, contentEntry, readerFocus, categoryFocus, mobile) {
+            keepFeedbackCategoryFocused()
+            showingForm = true
+        }
+        return
+    }
     if (ticket != null) {
         Text("反馈已发送", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium)
         Text("反馈编号：$ticket", Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
@@ -88,8 +117,8 @@ internal fun FeedbackSettings(
         )
         return
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FeedbackPlaybackNotice()
+    Column(Modifier.fillMaxSize().verticalScroll(formScroll).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SettingsActionButton("手机扫码", { if (!sending) direct = false }, selected = !direct,
                 modifier = contentEntry.focusRequester(qrFocus)
@@ -98,6 +127,10 @@ internal fun FeedbackSettings(
                 modifier = Modifier.focusRequester(directFocus)
                     .focusProperties { left = qrFocus })
         }
+        SettingsActionButton(
+            "查看使用说明", showGuide, enabled = !sending,
+            modifier = Modifier.focusProperties { left = categoryFocus },
+        )
         if (!direct) {
             if (url == null) {
                 Text("反馈服务暂不可用，无法生成二维码。")
@@ -118,7 +151,6 @@ internal fun FeedbackSettings(
                     }
                 }
             }
-            FeedbackShortcuts(shortcutsExpanded) { shortcutsExpanded = !shortcutsExpanded }
             return@Column
         }
 
@@ -166,7 +198,8 @@ internal fun FeedbackSettings(
         }
         OutlinedTextField(description, { if (it.length <= 1500) description = it },
             Modifier.fillMaxWidth(), enabled = !sending, minLines = 3, maxLines = 5,
-            label = { Text("问题描述") }, placeholder = { Text("请描述遇到的问题") })
+            label = { Text("问题描述") }, placeholder = { Text("请描述遇到的问题") },
+            supportingText = { Text(FEEDBACK_REPORT_TIP) })
         OutlinedTextField(contact, { if (it.length <= 100) contact = it },
             Modifier.fillMaxWidth(), enabled = !sending, singleLine = true,
             label = { Text("联系方式（选填）") }, placeholder = { Text("QQ 或邮箱") })
@@ -222,7 +255,9 @@ internal fun FeedbackSettings(
                 submissionError = null
                 scope.launch {
                     try {
-                        ticket = repository.submit(selectedType, description, contact, currentCaptcha, answer, metadata)
+                        val result = repository.submit(selectedType, description, contact, currentCaptcha, answer, metadata)
+                        keepFeedbackCategoryFocused()
+                        ticket = result
                     } catch (error: FeedbackFailure) {
                         submissionError = feedbackError(error)
                         if (error.error == "captcha" || error.error == "unavailable") {
@@ -236,46 +271,6 @@ internal fun FeedbackSettings(
                 }
             },
         )
-        FeedbackShortcuts(shortcutsExpanded) { shortcutsExpanded = !shortcutsExpanded }
-    }
-}
-
-@Composable
-private fun FeedbackPlaybackNotice() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = Color(0xFF28251B),
-        contentColor = Color(0xFFF3E7D5),
-        border = BorderStroke(1.dp, Color(0xFF78643B)),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("播放异常？请先换条线路", Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFDA98))
-            Text("影视播放：应用内的默认影视线路由项目从网络收集整理，线路的可用性可能会变化。遇到卡顿、一直转圈或无法播放时，请先换一条线路试试。如果多条线路都无法播放，建议检查设备的网络连接、DNS 和网关设置。",
-                style = MaterialTheme.typography.bodyMedium)
-            Text("电视直播：默认频道使用从网络收集的公开免费线路。单条线路失效或播放不稳定时，请先换线。",
-                style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun FeedbackShortcuts(expanded: Boolean, onToggle: () -> Unit) {
-    OutlinedButton(onClick = onToggle, modifier = Modifier.fillMaxWidth()) {
-        Text("遥控器快捷键", Modifier.weight(1f))
-        Text(if (expanded) "▴" else "▾", Modifier.clearAndSetSemantics { })
-    }
-    if (expanded) {
-        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "首页：1 历史、2 搜索、3 AI 推荐、4 电视、5 直播、6 设置。",
-                "搜索：菜单键打开扫码输入。",
-                "影视播放：确认键展开操作栏；画面或进度条上的左右键每次快退／快进 10 秒，长按连续移动；1／3 切集，菜单键切换倍速。",
-                "电视直播：确认键打开频道栏；收起时左右键换台、上下键切线路；数字键输入频道号。",
-                "平台直播：支持弹幕时，菜单键打开弹幕设置。",
-            ).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        }
     }
 }
 

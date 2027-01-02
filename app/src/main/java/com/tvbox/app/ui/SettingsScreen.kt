@@ -482,7 +482,11 @@ internal fun SettingsScreen(state: TvBoxUiState, actions: TvBoxViewModel) {
         advancedPlayback -> "高级播放设置"
         else -> activeMobilePage?.label ?: category.label
     }
-    if (mobile) MobileSettingsDetail(title, backFromCategory, settingsContent)
+    if (mobile) MobileSettingsDetail(
+        title, backFromCategory,
+        scrollContent = category != SettingsCategory.Feedback,
+        content = settingsContent,
+    )
     else SettingsWorkspace(
         category = category,
         title = title,
